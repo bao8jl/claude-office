@@ -6,7 +6,7 @@ use std::path::Path;
 use windows::core::{Interface, HSTRING};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
-use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier};
+use windows::UI::Notifications::{NotificationSetting, ToastActivatedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier};
 
 const WAIT_MS: i64 = 6_000; // sếp đang nhìn RSCode thì đã trả lời trước mốc này
 const LONG_MS: i64 = 45_000; // việc ngắn hơn thì khỏi báo xong
@@ -100,6 +100,10 @@ impl Toasts {
         self.live.insert(key.to_string(), toast);
         Ok(())
     }
+    /// Sếp có đang cho Windows hiện thông báo không.
+    pub fn allowed(&self) -> bool {
+        self.notifier.Setting().is_ok_and(|s| s == NotificationSetting::Enabled)
+    }
     pub fn hide(&mut self, key: &str) {
         if let Some(t) = self.live.remove(key) {
             let _ = self.notifier.Hide(&t);
@@ -110,6 +114,16 @@ impl Toasts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Hiện một thông báo thật.
+    #[test]
+    #[ignore]
+    fn real() {
+        let icon = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("ClaudeOffice/hinh.png");
+        let mut t = Toasts::new("vn.claude-office.thu", &icon).unwrap();
+        println!("{:?}", t.notifier.Setting());
+        println!("{:?}", t.show("thu", "Mai cần sếp · Thử", "Hỏi sếp: xanh hay đỏ?", true, |b| println!("bấm {b}")));
+        std::thread::sleep(std::time::Duration::from_secs(4));
+    }
     #[test]
     fn tells_once_and_only_when_it_matters() {
         let mut w = Watcher::default();

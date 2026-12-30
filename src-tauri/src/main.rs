@@ -114,7 +114,13 @@ fn tell(app: &AppHandle, watcher: &mut notify::Watcher, toasts: &mut Option<noti
         let _ = std::fs::create_dir_all(mine("")).and_then(|_| std::fs::write(&icon, include_bytes!("../icons/icon.png")));
         *toasts = notify::Toasts::new(&app.config().identifier, &icon);
     }
-    let Some(t) = toasts else { return };
+    // Máy tắt thông báo của Windows thì nháy nút của app trên thanh tác vụ.
+    let Some(t) = toasts.as_mut().filter(|t| t.allowed()) else {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+        return;
+    };
     let people = load();
     for n in news {
         let Some(w) = workers.iter().find(|w| w.id == n.id) else { continue };
