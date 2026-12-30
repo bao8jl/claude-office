@@ -51,6 +51,17 @@ fn visible(app: &AppHandle) -> bool {
     window(app).is_none_or(|h| win::on_screen(h) && !win::covered(h))
 }
 
+/// Không ai nhìn thì WebView2 trả bớt bộ nhớ cho máy, nhìn lại thì lấy về.
+fn slim(app: &AppHandle, on: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use windows::core::Interface;
+    let Some(w) = app.get_webview_window("main") else { return };
+    let _ = w.with_webview(move |v| unsafe {
+        let level = if on { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        let _ = v.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>()).and_then(|c| c.SetMemoryUsageTargetLevel(level));
+    });
+}
+
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -65,10 +76,17 @@ fn watch(app: AppHandle) {
     *app.state::<Shared>().last.lock().unwrap() = Office { workers: reader.scan(&win::alive), visible: true, ..Default::default() };
     std::thread::spawn(move || {
         let (mut watcher, mut toasts) = (notify::Watcher::default(), None);
+        let (mut unseen, mut slimmed) = (0, false);
         loop {
             let shared = app.state::<Shared>();
             let (stats, journal) = shared.stats.lock().unwrap().clone();
             let office = Office { workers: reader.scan(&win::alive), stats, journal, visible: visible(&app) };
+            // Che thoáng qua khi đổi cửa sổ thì chưa dọn.
+            unseen = if office.visible { 0 } else { unseen + 1 };
+            if slimmed != (unseen > 40) {
+                slimmed = !slimmed;
+                slim(&app, slimmed);
+            }
             tell(&app, &mut watcher, &mut toasts, &office.workers);
             {
                 let mut last = shared.last.lock().unwrap();
