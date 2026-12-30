@@ -1,5 +1,5 @@
 // Xem riêng giao diện: ?people=5&demo&mini&toast&dung&select=0|wait|delegate|intern|long&loi&khoa (dung: dữ liệu đứng yên, loi: gửi luôn lỗi, khoa: phiên không mở trong RSCode)
-import type { Person } from "../src/contract.ts";
+import type { PartOfDay, Person } from "../src/contract.ts";
 import type { Office, Worker } from "../src/types.ts";
 import { makeDemo } from "../src/demo.ts";
 import { makeUi } from "../src/ui.ts";
@@ -9,7 +9,7 @@ const LONG = `## Đã sửa xong\n\nLỗi nằm ở **hàm \`tinhTien\`**: nó c
 
 const q = new URLSearchParams(location.search), select = q.get("select");
 const people = new Map<string, Person>();
-let demo = makeDemo(+(q.get("people") ?? 5)), selected: string | null = null, mini = q.has("mini"), volume = 0.5, music = 0;
+let demo = makeDemo(+(q.get("people") ?? 5)), selected: string | null = null, mini = q.has("mini"), volume = 0.5, music = 0, partOfDay: PartOfDay = "auto", full = false;
 let shown: number | null = q.has("demo") ? +(q.get("people") ?? 5) : null;
 const act = (name: string, then = () => {}) => (...a: unknown[]) => { console.log(name, ...a); then(); show(); };
 
@@ -28,6 +28,12 @@ const ui = makeUi({
 	async openFolder(id) { console.log("mở thư mục", id); },
 	async project(id) { return demo.project(id); },
 	select(id) { selected = id; act("chọn")(id); },
+	chat: (id, o) => demo.chat(id, o),
+	async attach(name) { return `C:\\gui\\${name}`; },
+	async models(id) { return demo.models(id); },
+	async setModel(id, model) { demo.setModel(id, model); },
+	partOfDay(p) { partOfDay = p; act("buổi")(p); },
+	async fullscreen(on) { full = on; act("toàn màn hình")(on); },
 	mini(on) { mini = on; act("cửa sổ nhỏ")(on); },
 	demo(n) { shown = n; demo = makeDemo(n ?? 0); people.clear(); act("xem thử")(n); },
 	volume(v) { volume = v; act("âm lượng")(v); },
@@ -35,7 +41,7 @@ const ui = makeUi({
 }, { save: list => console.log("câu nhanh", list) });
 let still: Office | null = null;
 function show() {
-	if (still) { ui.show(still, people, { selected, demo: shown, mini, volume, music }); return still.workers; }
+	if (still) { ui.show(still, people, { selected, demo: shown, mini, volume, music, partOfDay, fullscreen: full }); return still.workers; }
 	const workers: Worker[] = demo.tick(Date.now());
 	for (const w of workers) if (!people.has(w.id)) people.set(w.id, { name: NAMES[people.size % NAMES.length], seed: people.size });
 	for (const i of workers.flatMap(w => w.interns)) if (!people.has(i.id)) people.set(i.id, { name: NAMES[people.size % NAMES.length], seed: people.size });
@@ -43,7 +49,7 @@ function show() {
 	if (select === "long" && workers[0]) Object.assign(workers[0], { reply: LONG, chat: [...workers[0].chat, { at: 1, boss: false, text: LONG }] });
 	const office: Office = { workers, stats: { done: demo.journal.length, workMs: 0, atLeast: false, best: "", bestMs: 0 }, visible: true, journal: [...demo.journal] };
 	if (q.has("dung")) still = office;
-	ui.show(office, people, { selected, demo: shown, mini, volume, music });
+	ui.show(office, people, { selected, demo: shown, mini, volume, music, partOfDay, fullscreen: full });
 	return workers;
 }
 const first = show();

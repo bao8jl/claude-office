@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import "./style.css";
-import { load, mini as miniWindow, onPick, openFile, openFolder, openIn, project, reply, save, watchOffice, type Saved } from "./bridge.ts";
-import type { Bubble, Person, PersonView, ScreenKind, SoundName } from "./contract.ts";
+import { attach, chat, fullscreen, load, models, setModel, mini as miniWindow, onPick, openFile, openFolder, openIn, project, reply, save, watchOffice, type Saved } from "./bridge.ts";
+import type { Bubble, PartOfDay, Person, PersonView, ScreenKind, SoundName } from "./contract.ts";
 import { makeDemo, type Demo } from "./demo.ts";
 import { meet } from "./people.ts";
 import { makeCat } from "./scene/cat.ts";
@@ -30,7 +30,11 @@ const clock = () => {
 	return d;
 };
 
-const hourNow = () => { const d = clock(); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; };
+/** Giờ trong cảnh của buổi sếp chọn; "auto" thì theo đồng hồ. */
+const PART: Record<Exclude<PartOfDay, "auto">, number> = { dawn: 6.2, day: 12, dusk: 17.8, night: 21 };
+const hourNow = () => {
+	if (saved.partOfDay !== "auto") return PART[saved.partOfDay];
+ const d = clock(); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; };
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", stencil: false });
@@ -50,7 +54,7 @@ let real: Office = { workers: [], stats: { done: 0, workMs: 0, atLeast: false, b
 let sim = new Sim(), version = -1, demo: Demo | null = null, demoPeople: number | null = null, demoNames: Saved["people"] = {};
 /** Tên thực tập sinh: không lưu lại, nhưng tránh trùng tên nhân viên nên nối sau sổ tên chính. */
 let helpers: Saved["people"] = Object.create(saved.people);
-let selected: string | null = null, hovered: string | null = null, follow = false, small = false, shown = real, statsKey = "";
+let selected: string | null = null, hovered: string | null = null, follow = false, small = false, full = false, shown = real, statsKey = "";
 const guests = makeGuests(sim);
 scene.add(guests.root);
 interface Body { view: PersonView; label: Label; pose: Actor["pose"];
@@ -90,6 +94,15 @@ const ui = makeUi({
 	},
 	project: async id => demo ? demo.project(id) : project(id),
 	select: id => select(id),
+	chat: (id, o) => demo ? demo.chat(id, o) : chat(id, o),
+	attach: async (name, bytes) => {
+		if (demo) throw "Đang xem thử, không gửi file đi đâu được";
+		return attach(name, bytes);
+	},
+	models: async id => demo ? demo.models(id) : models(id),
+	setModel: async (id, model) => { if (demo) demo.setModel(id, model); else await setModel(id, model); refresh(); },
+	partOfDay: p => { saved.partOfDay = p; keep(); refresh(); },
+	fullscreen: async on => { await fullscreen(on); full = on; show(); },
 	mini: on => {
 		small = on;
 		if (on) selected = null;
@@ -176,7 +189,7 @@ function refresh() {
 	wake();
 }
 /** Phần nhẹ: chỉ vẽ lại giao diện từ những gì đang có. */
-const show = () => ui.show(shown, people, { selected, demo: demoPeople, mini: small, volume: saved.volume, music: saved.music });
+const show = () => ui.show(shown, people, { selected, demo: demoPeople, mini: small, volume: saved.volume, music: saved.music, partOfDay: saved.partOfDay, fullscreen: full });
 
 const SCREEN: Record<Actor["shown"], ScreenKind> = {
 	think: "dots", read: "page", write: "code", command: "terminal", web: "globe", delegate: "talk", wait: "alert", error: "error",

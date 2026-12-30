@@ -1,5 +1,5 @@
 // Nhân viên giả cho chế độ Xem thử: đổi việc liên tục để xem được mọi trạng thái trong vài phút.
-import type { DemoView, Project } from "./contract.ts";
+import type { ChatPage, DemoView, Model, Project } from "./contract.ts";
 import type { Action, Done, Intern, Worker } from "./types.ts";
 
 const JOBS = [
@@ -51,6 +51,9 @@ export interface Demo extends DemoView {
 	hear(id: string, text: string, nowMs: number): void;
 	readonly journal: Done[];
 	project(id: string): Project;
+	chat(id: string, o: { before?: number; after?: number }): Promise<ChatPage>;
+	models(id: string): Model[];
+	setModel(id: string, model: string): void;
 }
 
 export function makeDemo(people: number): Demo {
@@ -119,6 +122,12 @@ export function makeDemo(people: number): Demo {
 
 	return {
 		journal,
+		async chat(id, o) {
+			const all = staff.find(s => s.w.id === id)?.w.chat ?? [], end = all.at(-1)?.at ?? 0;
+			return { messages: o.before ? [] : all.filter(t => t.at > (o.after ?? 0)).map(t => ({ key: `${t.at}${t.boss}`, at: t.at, boss: t.boss, parts: [{ kind: "text", text: t.text }] })), late: [], start: 0, end, more: false, reset: false };
+		},
+		models: () => [],
+		setModel() {},
 		project(id) {
 			const s = staff.find(o => o.w.id === id);
 			if (!s) throw "Nhân viên này vừa ra về";

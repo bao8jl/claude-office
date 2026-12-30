@@ -46,6 +46,25 @@ export interface GuestsView {
 }
 /** Tình hình dự án của một phiên, hỏi khi mở bảng. `git` là null khi không phải kho Git. */
 export interface Project { folder: string; git: { branch: string; files: { path: string; added: number; removed: number; fresh: boolean }[]; ahead: number; lastCommit: string; lastAt: number } | null }
+/** Một mẩu trong một tin, theo đúng thứ tự Claude viết ra. */
+export type Part =
+	| { kind: "text"; text: string }
+	/** Claude nghĩ thầm; `text` rỗng khi nhật ký không giữ lại lời. */
+	| { kind: "think"; text: string }
+	/** Một việc Claude làm: chạy lệnh, đọc, sửa file, tra mạng, giao việc... `title` là câu tiếng Việt ngắn, `input` là lệnh hay tham số, `output` là kết quả (đã cắt bớt, `cut` là còn nữa). */
+	| { kind: "tool"; id: string; name: string; title: string; input: string; output: string; cut: boolean; state: "run" | "ok" | "bad"; path?: string; edits?: { before: string; after: string }[] }
+	/** `src` là địa chỉ nạp được trong app; `path` có khi là file trên máy, bấm mở được. */
+	| { kind: "media"; type: "image" | "video" | "audio"; src: string; name: string; path?: string }
+	/** Dòng nhỏ giữa cuộc trò chuyện: đã gom gọn, đổi model, sếp ngắt... */
+	| { kind: "note"; text: string };
+export interface Message { key: string; at: number; boss: boolean; parts: Part[] }
+/** Kết quả tới sau của một việc nằm ở trang đã nạp trước đó. */
+export interface Late { id: string; output: string; cut: boolean; state: "ok" | "bad"; media: Extract<Part, { kind: "media" }>[] }
+/** Một trang trò chuyện, cũ trước mới sau. `start`, `end` là mốc để hỏi trang cũ hơn (`before: start`) hay phần mới thêm (`after: end`); `more` là phía trên còn nữa. `reset` là nhật ký đã đổi hẳn, bỏ hết mà nạp lại. */
+export interface ChatPage { messages: Message[]; late: Late[]; start: number; end: number; more: boolean; reset: boolean }
+export interface Model { id: string; name: string; about: string; current: boolean }
+/** Buổi trong cảnh: tự theo đồng hồ, hay sếp chọn cố định. */
+export type PartOfDay = "auto" | "dawn" | "day" | "dusk" | "night";
 /** src/scene/fx.ts: `export function makeFx(): FxView` */
 export interface FxView {
 	root: THREE.Object3D;
@@ -91,6 +110,15 @@ export interface UiActions {
 	/** Mã của nhân viên hoặc của thực tập sinh. */
 	select(id: string | null): void;
 	mini(on: boolean): void;
+	/** Trò chuyện đầy đủ của một phiên; bỏ trống cả hai mốc thì là trang mới nhất. */
+	chat(id: string, o: { before?: number; after?: number }): Promise<ChatPage>;
+	/** Cất file sếp dán hay kéo vào, trả về đường dẫn trên máy để kèm vào tin. */
+	attach(name: string, bytes: Uint8Array): Promise<string>;
+	/** Model chọn được cho phiên này, lấy đúng từ RSCode. */
+	models(id: string): Promise<Model[]>;
+	setModel(id: string, model: string): Promise<void>;
+	partOfDay(p: PartOfDay): void;
+	fullscreen(on: boolean): Promise<void>;
 	/** null là thôi xem thử. */
 	demo(people: number | null): void;
 	volume(v: number): void;
@@ -98,7 +126,7 @@ export interface UiActions {
 	home(): void; // đưa camera về nhìn cả phòng
 }
 export interface UiView {
-	show(office: Office, people: Map<string, Person>, o: { selected: string | null; demo: number | null; mini: boolean; volume: number; music: number }): void;
+	show(office: Office, people: Map<string, Person>, o: { selected: string | null; demo: number | null; mini: boolean; volume: number; music: number; partOfDay: PartOfDay; fullscreen: boolean }): void;
 	toast(text: string): void;
 	/** Bề ngang bảng bên phải đang mở (điểm ảnh), để camera nhích sang. */
 	readonly panelWidth: number;
