@@ -41,6 +41,47 @@ pub struct Step {
     pub text: String,
 }
 
+/// Một lời trong cuộc trò chuyện.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Turn {
+    pub at: i64,
+    pub boss: bool,
+    pub text: String,
+}
+/// File vừa viết hay sửa.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Touched {
+    pub path: String,
+    pub at: i64,
+    pub times: u32,
+}
+
+/// Lời sếp tự gõ trong một dòng nhật ký; tin máy tự chèn thì không tính.
+pub fn boss_words(v: &Value) -> Option<String> {
+    let of = |c: &Value| match c {
+        Value::String(s) => s.clone(),
+        c => c.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).filter(|t| !t.starts_with('<')).collect::<Vec<_>>().join("\n"),
+    };
+    let a = &v["attachment"];
+    let t = if a["type"] == "queued_command" {
+        if a["origin"]["kind"] != "human" {
+            return None;
+        }
+        of(&a["prompt"])
+    } else if v["type"] != "user" || v["isMeta"] == true {
+        return None;
+    } else if v["origin"]["kind"] == "human" {
+        of(&v["message"]["content"])
+    } else {
+        // Lệnh / chạy ngay trong máy được ghi thành thẻ.
+        let c = v["message"]["content"].as_str()?;
+        let tag = |k: &str| c.split_once(&format!("<{k}>")).and_then(|(_, r)| r.split_once(&format!("</{k}>"))).map(|(x, _)| x.trim());
+        format!("{} {}", tag("command-name")?, tag("command-args").unwrap_or(""))
+    };
+    let t = t.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
 /// Những gì suy ra được từ một nhật ký.
 #[derive(Default, Debug)]
 pub struct Log {
@@ -53,14 +94,43 @@ pub struct Log {
     api_error: bool,
     answered: bool,
     pub seen: usize,
+    pub chat: VecDeque<Turn>,
+    pub files: Vec<Touched>,
+    pub tokens: u64,
+    pub model: String,
+    /// Đang hỏi sếp câu gì (AskUserQuestion).
+    asking: String,
 }
 
 impl Log {
+    fn say(&mut self, at: i64, boss: bool, text: &str) {
+        self.chat.push_back(Turn { at, boss, text: cut(&mask(text), 1800) });
+        if self.chat.len() > 12 {
+            self.chat.pop_front();
+        }
+    }
+
+    fn touch(&mut self, name: &str, input: &Value, at: i64) {
+        if !matches!(name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") {
+            return;
+        }
+        let Some(path) = input["file_path"].as_str().or(input["notebook_path"].as_str()) else { return };
+        let path = path.replace('/', "\\");
+        if mask(&path) != path {
+            return;
+        }
+        let times = self.files.iter().position(|f| f.path.eq_ignore_ascii_case(&path)).map_or(0, |i| self.files.remove(i).times) + 1;
+        self.files.insert(0, Touched { path, at, times });
+        self.files.truncate(12);
+    }
+
     fn start_tool(&mut self, id: &str, name: &str, input: &Value, at: i64) {
         if self.open.iter().any(|o| o.0 == id) {
             return;
         }
         let (action, text) = describe(name, input);
+        self.touch(name, input, at);
+        self.asking = cut(&mask(input["questions"][0]["question"].as_str().unwrap_or("")), 160);
         if self.steps.back().map(|s| &s.text) != Some(&text) {
             self.steps.push_back(Step { at, text: text.clone() });
         }
@@ -84,11 +154,18 @@ impl Log {
         }
         let at = v["timestamp"].as_str().and_then(parse_iso).unwrap_or(self.last_at);
         let blocks = v["message"]["content"].as_array();
+        if let Some(t) = boss_words(&v) {
+            self.say(at, true, &t);
+        }
         match v["type"].as_str().unwrap_or("") {
             "assistant" => {
                 self.api_error = v["isApiErrorMessage"] == true;
                 if self.api_error {
                     self.error_at = at;
+                } else if v["message"]["usage"].is_object() && v["message"]["model"] != "<synthetic>" {
+                    let u = &v["message"]["usage"];
+                    self.tokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().map(|k| u[k].as_u64().unwrap_or(0)).sum();
+                    self.model = cut(v["message"]["model"].as_str().unwrap_or(""), 60);
                 }
                 for b in blocks.into_iter().flatten() {
                     match b["type"].as_str().unwrap_or("") {
@@ -96,6 +173,7 @@ impl Log {
                             let t = b["text"].as_str().unwrap_or("").trim();
                             if !t.is_empty() {
                                 self.reply = cut(&mask(t), 1800);
+                                self.say(at, false, t);
                                 self.answered = v["message"]["stop_reason"] == "end_turn";
                             }
                         }
@@ -128,11 +206,24 @@ impl Log {
                 self.api_error = true;
                 self.error_at = at;
             }
+            "system" if v["subtype"] == "compact_boundary" => self.tokens = 0,
             "api-request" => self.answered = false,
             _ => return,
         }
         self.seen += 1;
         self.last_at = self.last_at.max(at);
+    }
+
+    /// Đang chờ sếp chuyện gì.
+    fn needs(&self, permission: bool) -> String {
+        if !self.asking.is_empty() && self.open.iter().any(|o| o.1 == "wait") {
+            return format!("Hỏi sếp: {}", self.asking);
+        }
+        match self.open.last().filter(|_| permission) {
+            Some(o) => format!("Xin phép {}", o.2.strip_prefix("Đang ").unwrap_or(&o.2)),
+            None if permission => "Đang chờ sếp cấp quyền".into(),
+            None => "Đang chờ sếp trả lời".into(),
+        }
     }
 
     /// Hành động của một phiên đang bận.
@@ -175,18 +266,18 @@ impl Tail {
     }
 
     pub fn poll(&mut self) {
-        let Ok(mut f) = File::open(&self.path) else { return };
-        let Ok(len) = f.metadata().map(|m| m.len()) else { return };
+        let Ok(len) = fs::metadata(&self.path).map(|m| m.len()) else { return };
         if len == self.offset {
             return;
         }
+        let Ok(mut f) = File::open(&self.path) else { return };
         if self.offset == 0 || len < self.offset || len - self.offset > TAIL_MAX {
             let mut back = TAIL;
             loop {
                 self.start(len, back);
                 self.read(&mut f, len);
-                // 1 MB cuối có thể chỉ là một tấm ảnh: nới thêm, nhưng có giới hạn.
-                if self.log.seen >= 3 || back >= len || back >= TAIL_MAX {
+                // 1 MB cuối có thể chỉ là một tấm ảnh hay toàn chạy máy: nới thêm cho đủ chuyện để đọc, nhưng có giới hạn.
+                if self.log.seen >= 3 && self.log.chat.len() >= 6 || back >= len || back >= TAIL_MAX {
                     break;
                 }
                 back = (back * 4).min(TAIL_MAX);
@@ -239,9 +330,13 @@ pub struct Intern {
     pub id: String,
     pub kind: String,
     pub job: String,
+    pub action: &'static str,
+    pub sentence: String,
+    /// Lúc được giao việc.
+    pub since: i64,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Worker {
     pub id: String,
@@ -259,6 +354,10 @@ pub struct Worker {
     pub interns: Vec<Intern>,
     /// Mở trong RSCode nên nhắn vào được.
     pub rscode: bool,
+    pub chat: Vec<Turn>,
+    pub files: Vec<Touched>,
+    pub tokens: u64,
+    pub model: String,
     /// Tên phiên nguyên văn để tìm đúng tab, không đưa ra giao diện.
     #[serde(skip)]
     pub tab: String,
@@ -272,7 +371,10 @@ struct Live {
 #[derive(Default)]
 pub struct Reader {
     root: PathBuf,
+    /// Nhật ký đang theo, của phiên và của agent phụ (mã agent phụ có tiền tố riêng nên không trùng).
     tails: HashMap<String, Tail>,
+    /// Thư mục agent phụ có thể có hàng trăm file: chỉ dò lại mỗi giây. phiên -> (lúc dò, ai đang làm)
+    crews: HashMap<String, (i64, Vec<(PathBuf, Intern)>)>,
     /// agent phụ: đường dẫn meta -> (mtime, đã xong, thông tin)
     metas: HashMap<PathBuf, (i64, bool, Intern)>,
 }
@@ -320,7 +422,7 @@ impl Reader {
         fs::read_dir(self.root.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
     }
 
-    fn interns(&mut self, log: &Path, started: i64, now: i64) -> Vec<Intern> {
+    fn crew(&mut self, log: &Path, started: i64, now: i64) -> Vec<(PathBuf, Intern)> {
         let mut out = Vec::new();
         for e in fs::read_dir(log.with_extension("").join("subagents")).into_iter().flatten().flatten() {
             let path = e.path();
@@ -328,37 +430,50 @@ impl Reader {
             let Some(id) = name.strip_suffix(".meta.json") else { continue };
             let Ok(meta) = e.metadata() else { continue };
             let changed = mtime_ms(&meta);
-            let known = self.metas.get(&path).filter(|m| m.0 == changed);
-            let (done, intern) = match known {
-                Some(m) => (m.1, m.2.clone()),
-                None => {
-                    let Some(v) = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
-                    let done = v["finished"] == true;
-                    let intern = Intern {
-                        id: id.to_string(),
-                        kind: cut(&mask(v["agentType"].as_str().unwrap_or("không rõ")), 40),
-                        job: cut(&mask(v["description"].as_str().unwrap_or("")), 80),
-                    };
-                    self.metas.insert(path.clone(), (changed, done, intern.clone()));
-                    (done, intern)
-                }
-            };
-            if done {
+            if self.metas.get(&path).is_none_or(|m| m.0 != changed) {
+                let Some(v) = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+                let intern = Intern {
+                    id: id.to_string(),
+                    kind: cut(&mask(v["agentType"].as_str().unwrap_or("không rõ")), 40),
+                    job: cut(&mask(v["description"].as_str().unwrap_or("")), 160),
+                    action: "unknown",
+                    sentence: String::new(),
+                    since: meta.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64),
+                };
+                self.metas.insert(path.clone(), (changed, v["finished"] == true, intern));
+            }
+            let (_, done, intern) = &self.metas[&path];
+            if *done {
                 continue;
             }
-            let wrote = fs::metadata(path.with_file_name(format!("{id}.jsonl"))).map(|m| mtime_ms(&m)).unwrap_or(changed);
+            let its = path.with_file_name(format!("{id}.jsonl"));
+            let wrote = fs::metadata(&its).map(|m| mtime_ms(&m)).unwrap_or(changed);
             if wrote >= started && now - wrote < INTERN_QUIET_MS {
-                out.push(intern);
+                out.push((its, intern.clone()));
             }
         }
-        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out.sort_by(|a, b| (a.1.since, &a.1.id).cmp(&(b.1.since, &b.1.id)));
+        out
+    }
+
+    fn interns(&mut self, session: &str, log: &Path, started: i64, now: i64) -> Vec<Intern> {
+        if self.crews.get(session).is_none_or(|c| now - c.0 >= 1000) {
+            let crew = self.crew(log, started, now);
+            self.crews.insert(session.to_string(), (now, crew));
+        }
+        let mut out = Vec::new();
+        for (path, intern) in &self.crews[session].1 {
+            let tail = self.tails.entry(intern.id.clone()).or_insert_with(|| Tail::new(path.clone()));
+            tail.poll();
+            let (action, sentence) = tail.log.doing(now);
+            out.push(Intern { action, sentence, ..intern.clone() });
+        }
         out
     }
 
     pub fn scan(&mut self, alive: &dyn Fn(u32, Option<u64>) -> bool) -> Vec<Worker> {
         let now = now_ms();
         let live = self.live(alive);
-        self.tails.retain(|id, _| live.iter().any(|l| l.value["sessionId"] == id.as_str()));
         let mut out: Vec<Worker> = Vec::new();
         for Live { pid, value } in live {
             let id = value["sessionId"].as_str().unwrap_or("").to_string();
@@ -374,7 +489,7 @@ impl Reader {
             let started = value["startedAt"].as_i64().unwrap_or(0);
             let (interns, log) = match self.tails.get(&id).map(|t| t.path.clone()) {
                 Some(p) => {
-                    let interns = self.interns(&p, started, now);
+                    let interns = self.interns(&id, &p, started, now);
                     let tail = self.tails.get_mut(&id).unwrap();
                     tail.poll();
                     (interns, Some(&tail.log))
@@ -385,10 +500,10 @@ impl Reader {
             let (action, sentence) = match value["status"].as_str() {
                 Some("idle") if !interns.is_empty() => ("delegate", format!("Đang chờ {} thực tập sinh làm xong", interns.len())),
                 Some("idle") => ("idle", "Đang rảnh".to_string()),
-                Some("waiting") => match value["waitingFor"].as_str() {
-                    Some("permission prompt") => ("wait", "Đang chờ sếp cấp quyền".into()),
-                    _ => ("wait", "Đang chờ sếp trả lời".into()),
-                },
+                Some("waiting") => {
+                    let permission = value["waitingFor"] == "permission prompt";
+                    ("wait", log.map_or_else(|| "Đang chờ sếp".into(), |l| l.needs(permission)))
+                }
                 Some("busy") => log.map(|l| l.doing(now)).unwrap_or(("unknown", "Đang làm việc, chưa rõ việc gì".into())),
                 _ => ("unknown", "Không rõ đang làm gì".into()),
             };
@@ -406,10 +521,16 @@ impl Reader {
                 action,
                 sentence,
                 interns,
+                chat: log.map(|l| l.chat.iter().cloned().collect()).unwrap_or_default(),
+                files: log.map(|l| l.files.clone()).unwrap_or_default(),
+                tokens: log.map_or(0, |l| l.tokens),
+                model: log.map(|l| l.model.clone()).unwrap_or_default(),
                 rscode: value["entrypoint"] == "claude-vscode",
                 tab: value["name"].as_str().unwrap_or("Claude Code").to_string(),
             });
         }
+        self.crews.retain(|id, _| out.iter().any(|w| w.id == *id));
+        self.tails.retain(|id, _| out.iter().any(|w| w.id == *id) || self.crews.values().any(|c| c.1.iter().any(|i| i.1.id == *id)));
         out
     }
 }
@@ -478,22 +599,49 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_conversation() {
+        let mut l = Log::default();
+        for v in [
+            r#"{"type":"user","timestamp":"2026-12-30T10:00:00.000Z","origin":{"kind":"human"},"message":{"content":[{"type":"text","text":"<ide_selection>x</ide_selection>"},{"type":"text","text":"sửa menu, token=abc123xyz"}]}}"#,
+            r#"{"type":"user","isMeta":true,"origin":{"kind":"peer"},"message":{"content":"máy tự nhắn"}}"#,
+            r#"{"type":"user","message":{"content":"<command-name>/compact</command-name>\n<command-args></command-args>"}}"#,
+            r#"{"type":"attachment","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"text","text":"à mà khoan"}]}}"#,
+            r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>"}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-6","usage":{"input_tokens":4,"cache_read_input_tokens":1000,"output_tokens":6},"content":[{"type":"text","text":"Dạ"},{"type":"tool_use","id":"a","name":"Write","input":{"file_path":"D:/a/b.lua"}},{"type":"tool_use","id":"b","name":"Edit","input":{"file_path":"d:\\a\\b.lua"}}]}}"#,
+        ] {
+            l.line(v.as_bytes());
+        }
+        let said: Vec<(bool, &str)> = l.chat.iter().map(|t| (t.boss, t.text.as_str())).collect();
+        assert_eq!(said, [(true, "sửa menu, token=•••"), (true, "/compact"), (true, "à mà khoan"), (false, "Dạ")]);
+        assert_eq!((l.tokens, l.model.as_str(), l.files.len(), l.files[0].times), (1010, "claude-opus-5-6", 1, 2));
+        assert_eq!(l.needs(true), "Xin phép sửa file b.lua");
+        l.line(br#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c","name":"AskUserQuestion","input":{"questions":[{"question":"Xanh hay do?"}]}}]}}"#);
+        assert_eq!(l.needs(false), "Hỏi sếp: Xanh hay do?");
+    }
+
+    #[test]
     fn interns_come_and_go() {
         let d = dir("interns");
         session(&d, 7, "s1", "\"idle\"");
         fs::write(d.join("projects/d--Du-An/s1.jsonl"), PROMPT).unwrap();
         let sub = d.join("projects/d--Du-An/s1/subagents");
         fs::create_dir_all(&sub).unwrap();
-        fs::write(sub.join("agent-a.jsonl"), "x").unwrap();
+        fs::write(sub.join("agent-a.jsonl"), TOOL.to_owned() + "\n").unwrap();
         fs::write(sub.join("agent-a.meta.json"), r#"{"agentType":"Plan","description":"xem bản đồ"}"#).unwrap();
         fs::write(sub.join("agent-b.meta.json"), "{hỏng").unwrap();
         let mut r = Reader::new(d.clone());
         let w = r.scan(&|_, _| true);
         assert_eq!((w[0].action, w[0].interns.len()), ("delegate", 1));
+        let i = &w[0].interns[0];
+        assert_eq!((i.action, i.sentence.as_str(), i.since > 0), ("write", "Đang sửa file menu.lua", true));
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(sub.join("agent-a.meta.json"), r#"{"agentType":"Plan","finished":true}"#).unwrap();
         let w = r.scan(&|_, _| true);
+        assert_eq!((w[0].action, w[0].interns.len()), ("delegate", 1), "chỉ dò lại sau một giây");
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let w = r.scan(&|_, _| true);
         assert_eq!((w[0].action, w[0].interns.len()), ("idle", 0));
+        assert_eq!(r.tails.len(), 1);
         fs::remove_dir_all(d).unwrap();
     }
 

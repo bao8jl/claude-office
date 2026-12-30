@@ -1,5 +1,8 @@
 //! Thống kê hôm nay: tìm chỗ bắt đầu ngày bằng cách nhảy trong file, rồi chỉ đọc từ đó về sau.
-use crate::reader::parse_iso;
+use crate::mask::mask;
+use crate::reader::{boss_words, parse_iso, project_name};
+use crate::steps::cut;
+use memchr::memmem;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -7,7 +10,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-const CAP: u64 = 256 << 20; // một file đọc tối đa chừng này cho một ngày
+const CAP: u64 = 128 << 20; // một file đọc tối đa chừng này cho một ngày
 const PAUSE_MS: i64 = 30 * 60_000; // im lâu hơn thì không tính là đang làm
 
 #[derive(Default, Clone, Debug)]
@@ -16,8 +19,22 @@ struct Day {
     capped: bool,
     last_at: i64,
     work_ms: i64,
-    done: u32,
-    message: Vec<u8>,
+    /// Lượt việc đang tính: sếp nhờ gì, ở đâu, đã làm bao lâu tính từ mốc `from`.
+    ask: String,
+    project: String,
+    from: i64,
+    /// Còn chờ lượt này có câu trả lời đầu tiên.
+    fresh: bool,
+    jobs: Vec<Done>,
+}
+/// Một lượt việc đã xong.
+#[derive(Default, Clone, Debug, Serialize, PartialEq)]
+pub struct Done {
+    pub id: String,
+    pub project: String,
+    pub ask: String,
+    pub at: i64,
+    pub ms: i64,
 }
 
 #[derive(Default, Clone, Debug, Serialize, PartialEq)]
@@ -38,16 +55,7 @@ pub struct Counter {
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    let first = needle[0];
-    let mut from = 0;
-    while let Some(i) = hay[from..].iter().position(|b| *b == first) {
-        let at = from + i;
-        if hay[at..].starts_with(needle) {
-            return Some(at);
-        }
-        from = at + 1;
-    }
-    None
+    memmem::find(hay, needle)
 }
 
 fn stamp(line: &[u8]) -> Option<i64> {
@@ -85,6 +93,10 @@ fn seek_day(f: &mut File, len: u64, midnight: i64) -> u64 {
 
 impl Day {
     fn line(&mut self, l: &[u8], midnight: i64) {
+        // Phần lớn dung lượng là ảnh và bản ghi kỹ thuật: bỏ ngay từ đầu dòng.
+        if l.starts_with(b"{\"type\":\"") && !l.starts_with(b"{\"type\":\"user\"") && !l.starts_with(b"{\"type\":\"assistant\"") && !l.starts_with(b"{\"type\":\"api-request\"") && !l.starts_with(b"{\"type\":\"call-started\"") {
+            return;
+        }
         let is = |k: &[u8]| find(l, k).is_some();
         let assistant = is(b"\"type\":\"assistant\"") && is(b"\"stop_reason\"");
         let user = !assistant && is(b"\"type\":\"user\"") && is(b"\"message\":");
@@ -93,17 +105,29 @@ impl Day {
         }
         let Some(at) = stamp(l).filter(|t| *t >= midnight) else { return };
         let begins = user && !is(b"\"type\":\"tool_result\"");
+        if begins {
+            if let Some(v) = serde_json::from_slice::<serde_json::Value>(l).ok() {
+                if let Some(t) = boss_words(&v) {
+                    self.ask = cut(&mask(&t.split_whitespace().collect::<Vec<_>>().join(" ")), 140);
+                    self.project = project_name(v["cwd"].as_str().unwrap_or(""));
+                    self.from = self.work_ms;
+                    self.fresh = true;
+                }
+            }
+        }
         let gap = at - self.last_at;
         if !begins && self.last_at > 0 && (0..PAUSE_MS).contains(&gap) {
             self.work_ms += gap;
         }
         self.last_at = self.last_at.max(at);
         if assistant && is(b"\"stop_reason\":\"end_turn\"") && is(b"\"type\":\"text\"") {
-            let id = find(l, b"\"id\":\"msg_").map(|i| l[i..(i + 40).min(l.len())].to_vec()).unwrap_or_default();
-            if id != self.message || id.is_empty() {
-                self.done += 1;
-                self.message = id;
+            // Trả lời thêm mà sếp chưa nhờ gì mới thì vẫn là việc cũ.
+            let (ms, project) = (self.work_ms - self.from, self.project.clone());
+            match self.jobs.last_mut().filter(|_| !self.fresh) {
+                Some(j) => (j.at, j.ms) = (at, ms),
+                None => self.jobs.push(Done { id: String::new(), project, ask: self.ask.clone(), at, ms }),
             }
+            self.fresh = false;
         }
     }
 
@@ -161,7 +185,7 @@ impl Counter {
         }
         let mut s = Stats::default();
         for (path, d) in &self.files {
-            s.done += d.done;
+            s.done += d.jobs.len() as u32;
             s.work_ms += d.work_ms;
             s.at_least |= d.capped;
             if d.work_ms > s.best_ms {
@@ -170,6 +194,14 @@ impl Counter {
             }
         }
         s
+    }
+    /// Việc xong hôm nay của cả văn phòng, mới nhất trước.
+    pub fn journal(&self) -> Vec<Done> {
+        let name = |p: &Path| p.file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let mut all: Vec<Done> = self.files.iter().flat_map(|(p, d)| d.jobs.iter().map(|j| Done { id: name(p), ..j.clone() })).collect();
+        all.sort_by_key(|j| -j.at);
+        all.truncate(60);
+        all
     }
 }
 
@@ -188,19 +220,21 @@ mod tests {
             writeln!(f, r#"{{"type":"assistant","timestamp":"2099-01-01T10:{:02}:{:02}.000Z","message":{{"id":"msg_old{i}","stop_reason":"end_turn","content":[{{"type":"text","text":"{}"}}]}}}}"#, i / 100, i % 60, "x".repeat(700)).unwrap();
         }
         let day = |t: &str| format!("2099-01-02T{t}.000Z");
-        writeln!(f, r#"{{"type":"user","timestamp":"{}","message":{{"content":"làm"}}}}"#, day("08:00:00")).unwrap();
+        writeln!(f, r#"{{"type":"user","origin":{{"kind":"human"}},"cwd":"d:\\Du An","timestamp":"{}","message":{{"content":"làm"}}}}"#, day("08:00:00")).unwrap();
         writeln!(f, "{{hỏng").unwrap();
         writeln!(f, r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"msg_1","stop_reason":"end_turn","content":[{{"type":"text","text":"a"}}]}}}}"#, day("08:10:00")).unwrap();
         writeln!(f, r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"msg_1","stop_reason":"end_turn","content":[{{"type":"text","text":"b"}}]}}}}"#, day("08:10:00")).unwrap();
-        writeln!(f, r#"{{"type":"user","timestamp":"{}","message":{{"content":"nữa"}}}}"#, day("09:00:00")).unwrap();
+        writeln!(f, r#"{{"type":"user","origin":{{"kind":"human"}},"cwd":"d:\\Du An","timestamp":"{}","message":{{"content":"nữa"}}}}"#, day("09:00:00")).unwrap();
         writeln!(f, r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"msg_2","stop_reason":"end_turn","content":[{{"type":"text","text":"c"}}]}}}}"#, day("09:05:00")).unwrap();
         let mid = parse_iso("2099-01-02T00:00:00.000Z").unwrap();
         // File vừa ghi có giờ sửa là bây giờ, nên đọc thẳng Day.
         let mut d = Day::default();
         d.poll(&path, mid);
-        assert_eq!((d.done, d.work_ms), (2, 15 * 60_000));
+        assert_eq!(d.work_ms, 15 * 60_000);
+        let jobs: Vec<_> = d.jobs.iter().map(|j| (j.ask.as_str(), j.project.as_str(), j.ms)).collect();
+        assert_eq!(jobs, [("làm", "Du An", 10 * 60_000), ("nữa", "Du An", 5 * 60_000)]);
         d.poll(&path, mid);
-        assert_eq!(d.done, 2);
+        assert_eq!(d.jobs.len(), 2);
         fs::remove_dir_all(root).unwrap();
     }
 }

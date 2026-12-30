@@ -35,9 +35,17 @@ export interface OutsideView {
 	root: THREE.Object3D;
 	/** Phòng dài ra hay ngắn lại theo số dãy bàn: phố dời theo. */
 	fit(depth: number): void;
-	/** `night`, `lamp` 0..1 và `sky` lấy từ RoomView.mood. `smooth` là false khi app đang vẽ thưa: đừng cho xe cộ, người đi lại, chỉ giữ chuyển động chậm. */
-	update(o: { night: number; lamp: number; background: THREE.Color; smooth: boolean }, t: number, dt: number): void;
+	/** `night`, `lamp` 0..1 lấy từ RoomView.mood; `hour` là giờ thật 0..24 (có phần lẻ). */
+	update(o: { night: number; lamp: number; background: THREE.Color; hour: number }, t: number, dt: number): void;
 }
+/** src/scene/guests.ts: `export function makeGuests(sim: Sim): GuestsView` - người và con vật trong nhà mà không phải nhân viên. */
+export interface GuestsView {
+	root: THREE.Object3D;
+	/** `sim` đổi khi bật tắt Xem thử, nên nhận lại mỗi lần. */
+	update(sim: Sim, hour: number, t: number, dt: number): void;
+}
+/** Tình hình dự án của một phiên, hỏi khi mở bảng. `git` là null khi không phải kho Git. */
+export interface Project { folder: string; git: { branch: string; files: { path: string; added: number; removed: number }[]; ahead: number; lastCommit: string; lastAt: number } | null }
 /** src/scene/fx.ts: `export function makeFx(): FxView` */
 export interface FxView {
 	root: THREE.Object3D;
@@ -59,26 +67,38 @@ export interface LabelView {
 }
 /** src/sound.ts: `export function makeSound(): SoundView` */
 export interface SoundView {
-	setVolume(v: number): void; // 0 là tắt
-	bell(): void; done(): void; error(): void; door(): void; brew(): void; purr(): void; click(): void;
+	setVolume(v: number): void; // tiếng động, 0 là tắt
+	setMusic(v: number): void; // nhạc nền, 0 là tắt (mặc định tắt)
+	play(name: SoundName): void;
 	/** Số người đang gõ phím, gọi mỗi khung hình; tự tạo tiếng phím rải rác, không dồn dập. */
 	typing(people: number, dt: number): void;
+	/** Tiếng nền rất nhỏ theo giờ (chim sáng, phố ngày, dế đêm); `on` là app đang thấy được. */
+	ambience(hour: number, on: boolean): void;
 }
+/** bell: có người cần sếp; done: xong việc; error: gặp lỗi. Còn lại là tiếng sinh hoạt. */
+export type SoundName = "bell" | "done" | "error" | "send" | "door" | "brew" | "pour" | "can" | "purr" | "meow" | "bark" | "fish" | "chess" | "page" | "click";
 /** src/ui.ts: `export function makeUi(on: UiActions): UiView` */
 export interface UiActions {
 	/** Gửi lời của sếp vào đúng phiên trong RSCode. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */
 	reply(id: string, text: string): Promise<void>;
 	/** Đưa RSCode lên trước, mở đúng phiên này. */
 	openIn(id: string): Promise<void>;
+	/** Mở một file trong RSCode. */
+	openFile(path: string): Promise<void>;
+	/** Mở thư mục dự án của phiên này. */
+	openFolder(id: string): Promise<void>;
+	project(id: string): Promise<Project>;
+	/** Mã của nhân viên hoặc của thực tập sinh. */
 	select(id: string | null): void;
 	mini(on: boolean): void;
 	/** null là thôi xem thử. */
 	demo(people: number | null): void;
 	volume(v: number): void;
+	music(v: number): void;
 	home(): void; // đưa camera về nhìn cả phòng
 }
 export interface UiView {
-	show(office: Office, people: Map<string, Person>, o: { selected: string | null; demo: number | null; mini: boolean; volume: number }): void;
+	show(office: Office, people: Map<string, Person>, o: { selected: string | null; demo: number | null; mini: boolean; volume: number; music: number }): void;
 	toast(text: string): void;
 	/** Bề ngang bảng bên phải đang mở (điểm ảnh), để camera nhích sang. */
 	readonly panelWidth: number;

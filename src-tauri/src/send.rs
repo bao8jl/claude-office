@@ -50,49 +50,50 @@ fn until<T>(ms: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {
         if Instant::now() > end {
             return None;
         }
-        sleep(Duration::from_millis(60));
+        sleep(Duration::from_millis(30));
     }
 }
 
-/// Cửa sổ của RSCode đang chạy tiến trình Claude này: đi ngược lên tiến trình cha.
-fn windows_of(pid: u32) -> Vec<HWND> {
-    let mut all = Vec::new();
+/// Tiến trình RSCode đang chạy phiên Claude này: đi ngược lên tiến trình cha.
+pub fn editor_of(pid: u32) -> Option<u32> {
+    let mut list = Vec::new();
     unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return all };
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snap, &mut e).is_ok();
-        let mut list = Vec::new();
         while more {
             let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
             list.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
             more = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
-        let (mut at, mut editor) = (pid, None);
-        for _ in 0..8 {
-            let Some((id, parent, name)) = list.iter().find(|p| p.0 == at) else { break };
-            if name == "rscode.exe" {
-                editor = Some(*id);
-            }
-            at = *parent;
-        }
-        let Some(editor) = editor else { return all };
-        extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-            let (pid, out) = unsafe { &mut *(l.0 as *mut (u32, Vec<HWND>)) };
-            let mut of = 0;
-            unsafe {
-                GetWindowThreadProcessId(h, Some(&mut of));
-                if of == *pid && IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) > 0 {
-                    out.push(h);
-                }
-            }
-            true.into()
-        }
-        let mut found = (editor, Vec::new());
-        let _ = EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize));
-        all = found.1;
     }
-    all
+    let (mut at, mut editor) = (pid, None);
+    for _ in 0..8 {
+        let Some((id, parent, name)) = list.iter().find(|p| p.0 == at) else { break };
+        if name == "rscode.exe" {
+            editor = Some(*id);
+        }
+        at = *parent;
+    }
+    editor
+}
+fn windows_of(pid: u32) -> Vec<HWND> {
+    let Some(editor) = editor_of(pid) else { return vec![] };
+    extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let (pid, out) = unsafe { &mut *(l.0 as *mut (u32, Vec<HWND>)) };
+        let mut of = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, Some(&mut of));
+            if of == *pid && IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) > 0 {
+                out.push(h);
+            }
+        }
+        true.into()
+    }
+    let mut found = (editor, Vec::new());
+    unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize)); }
+    found.1
 }
 
 struct Ui(IUIAutomation);
@@ -263,24 +264,30 @@ fn write(ui: &Ui, chat: &El, text: &str) -> R<()> {
     let read = || unsafe { value.CurrentValue() }.map(|v| v.to_string().replace("\r\n", "\n").replace('\u{a0}', " ")).unwrap_or_default();
     // Hộp xin quyền có thể bật lên bất cứ lúc nào và nhận phím: con trỏ không còn trong ô chat thì không gõ gì nữa.
     let here = || unsafe { input.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()) };
-    // Điền chữ không báo cho trang biết; gõ một dấu cách rồi xoá đi thì trang mới nhận.
-    let fill = |s: &str| unsafe {
+    // Tab vừa mở hoặc RSCode đang bận thì con trỏ tới chậm: xin lại vài lần, chờ thấy nó ở đúng ô mới gõ.
+    let focus = || (0..4).any(|_| unsafe {
         let _ = LockSetForegroundWindow(LSFW_LOCK);
-        let ok = value.SetValue(&BSTR::from(s)).is_ok() && input.SetFocus().is_ok();
+        let ok = input.SetFocus().is_ok();
         let _ = LockSetForegroundWindow(LSFW_UNLOCK);
-        sleep(Duration::from_millis(80));
-        if !ok || !here() {
-            return false;
-        }
+        ok && until(700, || here().then_some(())).is_some()
+    });
+    // Điền chữ không báo cho trang biết; gõ một dấu cách rồi xoá đi thì trang mới nhận.
+    let nudge = || unsafe {
         let _ = PostMessageW(Some(hwnd), WM_CHAR, WPARAM(0x20), LPARAM(0x0039_0001));
         sleep(Duration::from_millis(60));
         let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(0x08), LPARAM(0x000E_0001));
         let _ = PostMessageW(Some(hwnd), WM_KEYUP, WPARAM(0x08), LPARAM(0xC00E_0001u32 as isize));
-        true
+    };
+    let fill = |s: &str| {
+        let ok = focus() && unsafe { value.SetValue(&BSTR::from(s)) }.is_ok() && here();
+        if ok {
+            nudge();
+        }
+        ok
     };
     // Chữ điền thẳng bị dính các dòng vào nhau, nên tin nhiều dòng phải gõ từng chữ, xuống dòng bằng Shift+Enter.
     // Gõ từ dòng cuối ngược lên: xuống dòng ngay sau một dòng "- ..." thì RSCode tự chèn thêm gạch đầu dòng.
-    let ready = if text.contains('\n') {
+    let put = || if text.contains('\n') {
         fill("") && until(1500, || (read().trim() != text && send().is_none()).then_some(())).is_some() && {
             sleep(Duration::from_millis(120));
             let lines: Vec<&str> = text.split('\n').collect();
@@ -302,10 +309,16 @@ fn write(ui: &Ui, chat: &El, text: &str) -> R<()> {
     } else {
         fill(text)
     };
-    let button = if ready { until(2000 + text.len() as u64, || send().filter(|_| read().trim() == text)) } else { None };
-    let sent = button.is_some_and(|b| press(&b)) && until(4000, || (read().trim() != text).then_some(())).is_some();
-    if sent {
-        return Ok(());
+    // Nút Gửi chưa sáng nghĩa là chưa có gì được gửi, nên làm lại lượt nữa vẫn an toàn.
+    let button = (0..3).find_map(|_| if put() { until(2000 + text.len() as u64, || send().filter(|_| read().trim() == text)) } else { None });
+    if let Some(b) = button {
+        if press(&b) {
+            if until(8000, || (read().trim() != text).then_some(())).is_some() {
+                return Ok(());
+            }
+            // Đã bấm mà ô chưa trống: không gửi lại, kẻo tin tới hai lần.
+            return Err("Em đã bấm gửi nhưng RSCode chưa phản hồi. Sếp nhìn bên đó xem tin tới chưa rồi hãy gửi lại".into());
+        }
     }
     // Dọn chữ của mình, không để lại trong ô.
     unsafe { let _ = value.SetValue(&BSTR::new()); }
@@ -332,6 +345,28 @@ mod tests {
         assert!(same_tab("Sửa giỏ hàng và…", "Sửa giỏ hàng và đơn hàng"));
         assert!(!same_tab("Sửa…", "Sửa giỏ hàng"));
         assert!(!same_tab("Sửa giỏ", "Sửa giỏ hàng"));
+    }
+    /// Đo tốc độ tìm trong cửa sổ RSCode, chỉ nhìn, không bấm hay gõ gì: THU_PID, THU_TEN.
+    #[test]
+    #[ignore]
+    fn look() {
+        let v = |k: &str| std::env::var(k).unwrap_or_default();
+        let ui = Ui::new().unwrap();
+        for h in windows_of(v("THU_PID").parse().unwrap()) {
+            let root = unsafe { ui.0.ElementFromHandle(h).unwrap() };
+            for _ in 0..2 {
+                let at = Instant::now();
+                let tabs = ui.tabs(&root, &v("THU_TEN"));
+                let a = at.elapsed();
+                let Some(chat) = tabs.first() else { println!("không thấy tab, {a:?}"); continue };
+                let at = Instant::now();
+                let input = ui.named(chat, "Message input");
+                let b = at.elapsed();
+                let at = Instant::now();
+                let send = ui.named(chat, "Send message");
+                println!("tab {a:?}, ô chữ {b:?} {}, nút {:?} {}", input.is_some(), at.elapsed(), send.is_some());
+            }
+        }
     }
     /// Gửi thật vào một phiên thử: THU_PID, THU_ID, THU_TEN, THU_CHU; bỏ THU_CHU thì chỉ mở tab.
     #[test]

@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 mod mask;
+mod notify;
+mod project;
 mod reader;
 mod send;
 mod stats;
@@ -9,35 +11,44 @@ mod win;
 use reader::{now_ms, Reader, Worker};
 use serde::Serialize;
 use serde_json::Value;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 fn claude_root() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(".claude"))
 }
-fn settings_file() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ClaudeOffice").join("caidat.json")
+fn mine(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ClaudeOffice").join(name)
 }
+/// Có file này nghĩa là sếp đã tắt thông báo.
+const QUIET: &str = "tat-thong-bao";
+/// RSCode mở app kèm chữ này: đang mở sẵn thì thôi, chưa mở thì mở phía sau RSCode.
+const AUTO: &str = "--tu-dong";
 
 #[derive(Serialize, Clone, PartialEq, Default)]
 struct Office {
     workers: Vec<Worker>,
     stats: stats::Stats,
     visible: bool,
+    journal: Vec<stats::Done>,
 }
 
 #[derive(Default)]
 struct Shared {
-    stats: Arc<Mutex<stats::Stats>>,
+    stats: Arc<Mutex<(stats::Stats, Vec<stats::Done>)>>,
     last: Mutex<Office>,
 }
 
+fn window(app: &AppHandle) -> Option<*mut core::ffi::c_void> {
+    app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as _)
+}
 fn visible(app: &AppHandle) -> bool {
-    app.get_webview_window("main").and_then(|w| w.hwnd().ok()).is_none_or(|h| win::on_screen(h.0 as _))
+    window(app).is_none_or(|h| win::on_screen(h) && !win::covered(h))
 }
 
 fn show(app: &AppHandle) {
@@ -53,9 +64,12 @@ fn watch(app: AppHandle) {
     // Đọc xong lượt đầu trước khi giao diện hỏi, để người đang có sẵn ngồi ngay ở bàn.
     *app.state::<Shared>().last.lock().unwrap() = Office { workers: reader.scan(&win::alive), visible: true, ..Default::default() };
     std::thread::spawn(move || {
+        let (mut watcher, mut toasts) = (notify::Watcher::default(), None);
         loop {
             let shared = app.state::<Shared>();
-            let office = Office { workers: reader.scan(&win::alive), stats: shared.stats.lock().unwrap().clone(), visible: visible(&app) };
+            let (stats, journal) = shared.stats.lock().unwrap().clone();
+            let office = Office { workers: reader.scan(&win::alive), stats, journal, visible: visible(&app) };
+            tell(&app, &mut watcher, &mut toasts, &office.workers);
             {
                 let mut last = shared.last.lock().unwrap();
                 if *last != office {
@@ -63,18 +77,53 @@ fn watch(app: AppHandle) {
                     let _ = app.emit("office", office);
                 }
             }
-            std::thread::sleep(Duration::from_millis(1000));
+            std::thread::sleep(Duration::from_millis(250));
         }
     });
 }
 
-fn count(shared: Arc<Mutex<stats::Stats>>) {
+/// Báo cho sếp bằng thông báo Windows, trừ khi sếp đang nhìn thẳng vào app.
+fn tell(app: &AppHandle, watcher: &mut notify::Watcher, toasts: &mut Option<notify::Toasts>, workers: &[Worker]) {
+    let (news, over) = watcher.check(workers, now_ms());
+    if let Some(t) = toasts {
+        over.iter().for_each(|id| t.hide(id));
+    }
+    if news.is_empty() || mine(QUIET).exists() || window(app).is_some_and(win::in_front) {
+        return;
+    }
+    if toasts.is_none() {
+        let icon = mine("hinh.png");
+        let _ = std::fs::create_dir_all(mine("")).and_then(|_| std::fs::write(&icon, include_bytes!("../icons/icon.png")));
+        *toasts = notify::Toasts::new(&app.config().identifier, &icon);
+    }
+    let Some(t) = toasts else { return };
+    let people = load();
+    for n in news {
+        let Some(w) = workers.iter().find(|w| w.id == n.id) else { continue };
+        let name = people["people"][&n.id]["name"].as_str().unwrap_or("Một nhân viên");
+        let title = format!("{name} {} · {}", if n.wait { "cần sếp" } else { "làm xong rồi" }, if w.title.is_empty() { &w.project } else { &w.title });
+        let (app, id) = (app.clone(), n.id.clone());
+        let _ = t.show(&n.id, &title, &n.text, w.rscode, move |inside| {
+            if inside {
+                let (app, id) = (app.clone(), id.clone());
+                tauri::async_runtime::spawn(async move { let _ = open_in(app, id).await; });
+            } else {
+                show(&app);
+                let _ = app.emit("pick", &id);
+            }
+        });
+    }
+}
+
+fn count(shared: Arc<Mutex<(stats::Stats, Vec<stats::Done>)>>) {
     std::thread::spawn(move || {
+        win::go_background();
         let mut counter = stats::Counter::default();
         loop {
+            win::give_way();
             let s = counter.poll(&claude_root(), win::midnight(now_ms()));
-            *shared.lock().unwrap() = s;
-            std::thread::sleep(Duration::from_secs(15));
+            *shared.lock().unwrap() = (s, counter.journal());
+            std::thread::sleep(Duration::from_secs(10));
         }
     });
 }
@@ -86,11 +135,11 @@ fn office(shared: State<Shared>) -> Office {
 
 #[tauri::command]
 fn load() -> Value {
-    std::fs::read(settings_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+    std::fs::read(mine("caidat.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }
 #[tauri::command]
 fn save(settings: Value) -> Result<(), String> {
-    let path = settings_file();
+    let path = mine("caidat.json");
     let tmp = path.with_extension("moi");
     std::fs::create_dir_all(path.parent().unwrap())
         .and_then(|_| std::fs::write(&tmp, serde_json::to_vec_pretty(&settings).unwrap_or_default()))
@@ -122,6 +171,42 @@ async fn open_in(app: AppHandle, id: String) -> Result<(), String> {
     with_session(app, id, send::reveal).await
 }
 
+/// Chỉ mở thứ nằm trong dự án hoặc trong danh sách file của người đang có mặt.
+#[tauri::command]
+fn open_file(shared: State<Shared>, path: String) -> Result<(), String> {
+    let at = PathBuf::from(&path);
+    let same = |a: &str| a.eq_ignore_ascii_case(&path);
+    let last = shared.last.lock().unwrap();
+    let inside = |cwd: &str| !cwd.is_empty() && path.to_lowercase().starts_with(&(cwd.trim_end_matches('\\').to_lowercase() + "\\")) && !path.contains("..");
+    let w = last.workers.iter().find(|w| w.files.iter().any(|f| same(&f.path)) || inside(&w.cwd)).ok_or("File này không thuộc dự án nào đang mở")?;
+    if !at.is_absolute() || !at.is_file() {
+        return Err("File này không còn nữa".into());
+    }
+    let exe = last.workers.iter().chain([w]).find_map(|w| send::editor_of(w.pid)).and_then(win::image).ok_or("Không thấy RSCode đang mở")?;
+    std::process::Command::new(&exe)
+        .arg(exe.with_file_name("resources").join("app\\out\\cli.js"))
+        .arg("-g").arg(&at)
+        .env("ELECTRON_RUN_AS_NODE", "1").env_remove("VSCODE_DEV")
+        .creation_flags(project::NO_WINDOW)
+        .spawn().map(|_| ()).map_err(|e| format!("Không mở được: {e}"))
+}
+fn cwd_of(app: &AppHandle, id: &str) -> Result<String, String> {
+    app.state::<Shared>().last.lock().unwrap().workers.iter().find(|w| w.id == id).map(|w| w.cwd.clone()).ok_or("Nhân viên này vừa ra về".into())
+}
+#[tauri::command]
+fn open_folder(app: AppHandle, id: String) -> Result<(), String> {
+    let cwd = cwd_of(&app, &id)?;
+    if !std::path::Path::new(&cwd).is_dir() {
+        return Err("Thư mục này không còn nữa".into());
+    }
+    std::process::Command::new("explorer.exe").arg(cwd).spawn().map(|_| ()).map_err(|e| format!("Không mở được: {e}"))
+}
+#[tauri::command]
+async fn project(app: AppHandle, id: String) -> Result<project::Project, String> {
+    let cwd = cwd_of(&app, &id)?;
+    tauri::async_runtime::spawn_blocking(move || project::look(&cwd)).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn mini(app: AppHandle, on: bool) -> Result<(), String> {
     let w = app.get_webview_window("main").ok_or("Không thấy cửa sổ")?;
@@ -134,7 +219,8 @@ fn mini(app: AppHandle, on: bool) -> Result<(), String> {
         w.set_min_size(Some(tauri::LogicalSize::new(if on { 280.0 } else { 900.0 }, if on { 200.0 } else { 560.0 })))?;
         w.set_size(tauri::LogicalSize::new(if on { 440.0 } else { 1280.0 }, if on { 300.0 } else { 800.0 }))?;
         if !on {
-            return w.center();
+            w.center()?;
+            return w.maximize();
         }
         if let Some(m) = w.current_monitor()? {
             let (area, size, gap) = (m.work_area(), w.outer_size()?, (16.0 * m.scale_factor()) as i32);
@@ -152,25 +238,34 @@ fn main() {
     // Bước kiểm tra phần đọc: in ra ai đang chạy rồi thoát.
     if std::env::args().any(|a| a == "--in-ra") {
         let workers = Reader::new(claude_root()).scan(&win::alive);
-        let stats = stats::Counter::default().poll(&claude_root(), win::midnight(now_ms()));
+        let mut counter = stats::Counter::default();
+        let stats = (counter.poll(&claude_root(), win::midnight(now_ms())), counter.journal());
         println!("{}", serde_json::to_string_pretty(&(workers, stats)).unwrap());
         return;
     }
     let shared = Shared::default();
     count(shared.stats.clone());
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| if !args.iter().any(|a| a == AUTO) { show(app) }))
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![office, load, save, mini, reply, open_in])
+        .invoke_handler(tauri::generate_handler![office, load, save, mini, reply, open_in, open_file, open_folder, project])
         .setup(|app| {
             let open = MenuItem::with_id(app, "open", "Mở văn phòng", true, None::<&str>)?;
+            let tell = CheckMenuItem::with_id(app, "tell", "Báo khi có người cần sếp", true, !mine(QUIET).exists(), None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Thoát hẳn", true, None::<&str>)?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Claude Office")
-                .menu(&Menu::with_items(app, &[&open, &quit])?)
+                .menu(&Menu::with_items(app, &[&open, &tell, &quit])?)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, e| if e.id() == "open" { show(app) } else { app.exit(0) })
+                .on_menu_event(|app, e| match e.id().as_ref() {
+                    "open" => show(app),
+                    "tell" => {
+                        let off = mine(QUIET);
+                        let _ = if off.exists() { std::fs::remove_file(off) } else { std::fs::create_dir_all(mine("")).and_then(|_| std::fs::write(off, "")) };
+                    }
+                    _ => app.exit(0),
+                })
                 .on_tray_icon_event(|tray, e| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
                         show(tray.app_handle());
@@ -178,6 +273,12 @@ fn main() {
                 })
                 .build(app)?;
             watch(app.handle().clone());
+            if let Some(w) = app.get_webview_window("main") {
+                match window(app.handle()).filter(|_| std::env::args().any(|a| a == AUTO)) {
+                    Some(h) => win::show_behind(h),
+                    None => { w.maximize()?; w.show()?; w.set_focus()?; }
+                }
+            }
             Ok(())
         })
         .on_window_event(|w, e| {
