@@ -68,3 +68,11 @@ export function picture(w: number, h: number, draw: (c: CanvasRenderingContext2D
 	t.anisotropy = 4;
 	return t;
 }
+
+/** Lưới dựng một lần rồi thôi: nạp lên card màn hình xong thì bỏ bản sao trong RAM. */
+export function release<G extends THREE.BufferGeometry>(g: G): G {
+	g.computeBoundingSphere();
+	const drop = function (this: { array: unknown }) { this.array = null; };
+	for (const a of [...Object.values(g.attributes), g.index]) if (a instanceof THREE.BufferAttribute) a.onUpload(drop as () => void);
+	return g;
+}

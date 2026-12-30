@@ -235,6 +235,8 @@ view.onDrag = () => { follow = false; };
 view.onClick = (x, y) => select(pick(x, y));
 view.onHover = (x, y) => { hovered = pick(x, y); canvas.style.cursor = hovered ? "pointer" : ""; };
 canvas.addEventListener("pointerleave", () => { hovered = null; });
+// Card màn hình bị đặt lại (đổi driver, máy ngủ dậy): mô hình không còn trong RAM nên dựng lại cả trang.
+canvas.addEventListener("webglcontextrestored", () => location.reload());
 
 function resize() {
 	renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -264,7 +266,7 @@ function schedule() {
 	let working = false;
 	for (const a of sim.actors.values()) working ||= a.shown !== "idle";
 	fps = view.moving || drifting ? 30 : (working ? BUSY : FREE)[sim.lively];
-	setTimeout(() => requestAnimationFrame(loop), Math.max(0, 1000 / fps - 9 - (performance.now() - last)));
+	setTimeout(() => requestAnimationFrame(loop), Math.max(0, 1000 / fps - 4 - (performance.now() - last)));
 }
 document.addEventListener("visibilitychange", schedule);
 

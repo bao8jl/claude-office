@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import type { PersonView } from "../contract.ts";
 import type { Actor, Pose } from "../sim/sim.ts";
-import { PAINT, Parts, type At } from "./geo.ts";
+import { PAINT, Parts, release, type At } from "./geo.ts";
 import { C } from "./palette.ts";
 import { Dangle, Spring, Swivel, wrap } from "./spring.ts";
 
@@ -566,13 +566,14 @@ function limb(a: THREE.Bone, b: THREE.Bone, from: THREE.Vector3, to: THREE.Vecto
 export function makePerson(seed: number, small: boolean, given?: string): PersonView {
 	const { geometry, shirt, tail, mane, hem, slit, neck, hat, bulk } = build(seed, small, given);
 	const root = new THREE.Group(), bones = Array.from({ length: BONES }, () => new THREE.Bone());
-	const mesh = new THREE.SkinnedMesh(geometry, FLESH), skeleton = new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4()));
+	const mesh = new THREE.SkinnedMesh(release(geometry), FLESH), skeleton = new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4()));
 	const scale = small ? SMALL : 1, r = dice(seed + 77);
 	root.scale.setScalar(scale);
 	root.add(mesh);
 	mesh.add(...bones);
 	mesh.bind(skeleton, IDENTITY);
 	mesh.frustumCulled = false;
+	mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 1.5); // có sẵn thì Three không tính lại từ các đỉnh đã bỏ khỏi RAM
 	mesh.castShadow = mesh.receiveShadow = true;
 	mesh.customDepthMaterial = FLESH_SHADOW;
 	const held: (THREE.Mesh | undefined)[] = [], c: Ctx = { a: null!, t: 0, g: 0, sit: 0, hip: HIP, scale, small, phase: r() * 40, odd: r() < 0.5, amount: 0, gait: 0 };

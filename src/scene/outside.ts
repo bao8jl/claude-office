@@ -5,6 +5,7 @@ import { W } from "../sim/layout.ts";
 import { G, GROUND, Kit, POND, Softs, SOFT, STEAM, TOWN, U } from "./outside-kit.ts";
 import { buildFixed, buildFront, buildKite, CART, KID } from "./outside-town.ts";
 import { makeTraffic } from "./outside-traffic.ts";
+import { release } from "./geo.ts";
 import { C } from "./palette.ts";
 
 /** Ban ngày cánh hoa rơi từ cây phượng, ban đêm đom đóm quanh ao và sân. Tính hết trong bộ tô. */
@@ -47,7 +48,7 @@ void main() {
 export function makeOutside(): OutsideView {
 	const root = new THREE.Group(), front = new THREE.Group();
 	const still = (g: THREE.BufferGeometry, m: THREE.Material, into: THREE.Object3D) => {
-		const o = new THREE.Mesh(g, m);
+		const o = new THREE.Mesh(release(g), m);
 		o.matrixAutoUpdate = false;
 		if (m === SOFT) o.renderOrder = 1;
 		into.add(o);

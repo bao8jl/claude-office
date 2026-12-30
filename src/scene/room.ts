@@ -4,7 +4,7 @@ import type { RoomView } from "../contract.ts";
 import { COLS, deskPos, DOOR, MEET, W } from "../sim/layout.ts";
 import type { Sim } from "../sim/sim.ts";
 import { Bag, desk, fixed, makeOut, planter, Quads, sill, SQUARE, tone, type Out } from "./furniture.ts";
-import { PAINT } from "./geo.ts";
+import { PAINT, release } from "./geo.ts";
 import { makeMood } from "./light.ts";
 import { C, projectColor } from "./palette.ts";
 import { blobTexture, BOARD, floorTexture, makeArt, makePlates, makeSlate, PAGE, paintBoard, paintDay, paintStats, tileTexture, weaveTexture } from "./art.ts";
@@ -104,7 +104,7 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 	const slate = new THREE.MeshLambertMaterial({ map: stats.map, emissive: "#fff", emissiveMap: stats.map });
 
 	const mesh = (g: THREE.BufferGeometry, m: THREE.Material, order = 0, shadow = false) => {
-		const o = new THREE.Mesh(g, m);
+		const o = new THREE.Mesh(release(g), m);
 		o.castShadow = o.receiveShadow = shadow;
 		o.renderOrder = order; o.matrixAutoUpdate = false;
 		return o;
