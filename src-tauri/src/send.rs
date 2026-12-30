@@ -122,6 +122,14 @@ impl Ui {
     fn named(&self, root: &El, name: &str) -> Option<El> {
         self.all(root, UIA_NamePropertyId, name).into_iter().next()
     }
+    /// Nút Gửi đang sáng. Khi ô trống mà phiên đang làm thì chính nút này là nút Dừng, nên tên và độ sáng phải hỏi trong cùng một lần.
+    fn lit(&self, chat: &El) -> Option<El> {
+        unsafe {
+            let name = self.0.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from("Send message"))).ok()?;
+            let on = self.0.CreatePropertyCondition(UIA_IsEnabledPropertyId, &VARIANT::from(true)).ok()?;
+            chat.FindFirst(TreeScope_Descendants, &self.0.CreateAndCondition(&name, &on).ok()?).ok()
+        }
+    }
     /// Khung trang có tên này: tab chat, hoặc "Sessions" là danh sách phiên ở thanh bên.
     fn tabs(&self, root: &El, name: &str) -> Vec<El> {
         self.all(root, UIA_AutomationIdPropertyId, "active-frame").into_iter().filter(|d| unsafe { d.CurrentName() }.is_ok_and(|n| same_tab(&n.to_string(), name))).collect()
@@ -144,9 +152,6 @@ impl Ui {
 }
 fn press(el: &El) -> bool {
     unsafe { el.GetCurrentPattern(UIA_InvokePatternId).and_then(|p| p.cast::<IUIAutomationInvokePattern>()).and_then(|p| p.Invoke()).is_ok() }
-}
-fn enabled(el: &El) -> bool {
-    unsafe { el.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) }
 }
 
 /// Đang thu nhỏ thì RSCode ngừng vẽ và không nhận chữ: mở ra mà không giành chỗ, xong thu lại như cũ.
@@ -276,7 +281,7 @@ fn new_line(hwnd: HWND) {
 }
 
 fn write(ui: &Ui, chat: &El, text: &str) -> R<()> {
-    let send = || ui.named(chat, "Send message").filter(enabled);
+    let send = || ui.lit(chat);
     let input = until(2500, || ui.named(chat, "Message input")).ok_or(WAITING)?;
     // Nút Gửi chỉ sáng khi ô đã có chữ: đó là chữ sếp gõ dở bên RSCode, không được đè lên.
     if send().is_some() {
@@ -334,7 +339,8 @@ fn write(ui: &Ui, chat: &El, text: &str) -> R<()> {
     };
     // Nút Gửi chưa sáng nghĩa là chưa có gì được gửi, nên làm lại lượt nữa vẫn an toàn.
     mark("sẵn sàng gõ");
-    let lit = || send().filter(|_| read().trim() == text);
+    let ready = || send().filter(|_| read().trim() == text);
+    let lit = || ready().and_then(|_| { sleep(Duration::from_millis(40)); ready() });
     let button = (0..3).find_map(|_| {
         if !put() {
             return None;
