@@ -113,11 +113,9 @@ impl Ui {
     fn named(&self, root: &El, name: &str) -> Option<El> {
         self.all(root, UIA_NamePropertyId, name).into_iter().next()
     }
-    /// Khung chat đang nằm trên màn hình, trừ danh sách phiên.
-    fn chats(&self, root: &El, name: &str) -> Vec<El> {
-        self.all(root, UIA_AutomationIdPropertyId, "active-frame").into_iter().filter(|d| unsafe {
-            d.CurrentName().is_ok_and(|n| same_tab(&n.to_string(), name)) && !d.CurrentIsOffscreen().is_ok_and(|o| o.as_bool())
-        }).collect()
+    /// Khung trang có tên này: tab chat, hoặc "Sessions" là danh sách phiên ở thanh bên.
+    fn tabs(&self, root: &El, name: &str) -> Vec<El> {
+        self.all(root, UIA_AutomationIdPropertyId, "active-frame").into_iter().filter(|d| unsafe { d.CurrentName() }.is_ok_and(|n| same_tab(&n.to_string(), name))).collect()
     }
     fn hwnd(&self, el: &El) -> Option<HWND> {
         unsafe {
@@ -169,33 +167,29 @@ fn open(ui: &Ui, t: &Target) -> R<(Shown, El)> {
         return Err("Phiên này không mở trong RSCode".into());
     }
     let key = format!("sessions-list-row-{}", t.id);
-    for h in list {
-        let shown = Shown::new(h);
-        let Ok(root) = (unsafe { ui.0.ElementFromHandle(h) }) else { continue };
-        let row = || ui.all(&root, UIA_AutomationIdPropertyId, &key).into_iter().next();
-        let mut found = row();
-        // Thanh bên đang ở mục khác: chuyển sang mục Claude Code để thấy danh sách phiên.
-        if found.is_none() && ui.chats(&root, "Sessions").is_empty() {
-            if let Some(b) = ui.named(&root, "Claude Code") {
-                press(&b);
-                found = until(4000, row);
-            }
-        }
-        let pressed = found.is_some_and(|r| press(&r));
-        let mut many = false;
-        let chat = until(if pressed { 6000 } else { 300 }, || {
-            let mut c = ui.chats(&root, &t.name);
-            many = c.len() > 1;
-            if c.len() == 1 { c.pop() } else { None }
-        });
-        if let Some(c) = chat {
-            return Ok((shown, c));
-        }
-        if many {
-            return Err("RSCode đang mở hai tab trùng tên nên em không dám đoán. Sếp đóng bớt hoặc đổi tên một tab".into());
-        }
+    let list: Vec<(HWND, El)> = list.into_iter().filter_map(|h| unsafe { ui.0.ElementFromHandle(h).ok().map(|e| (h, e)) }).collect();
+    let row = |root: &El| ui.all(root, UIA_AutomationIdPropertyId, &key).into_iter().next();
+    // Tìm mà chưa đụng gì tới cửa sổ nào; chỉ khi không thấy mới bật danh sách phiên ở thanh bên.
+    let at = list.iter().position(|(_, r)| row(r).is_some()).or_else(|| list.iter().position(|(_, r)| !ui.tabs(r, &t.name).is_empty())).or_else(|| {
+        list.iter().position(|(_, r)| {
+            ui.tabs(r, "Sessions").is_empty() && ui.all(r, UIA_NamePropertyId, "Claude Code").iter().any(press) && until(4000, || row(r)).is_some()
+        })
+    });
+    let (h, root) = &list[at.ok_or(LOST)?];
+    let shown = Shown::new(*h);
+    let pressed = row(root).is_some_and(|r| press(&r));
+    let mut many = false;
+    let chat = until(if pressed { 6000 } else { 600 }, || {
+        let mut c = ui.tabs(root, &t.name);
+        c.retain(|d| unsafe { !d.CurrentIsOffscreen().is_ok_and(|o| o.as_bool()) });
+        many = c.len() > 1;
+        if c.len() == 1 { c.pop() } else { None }
+    });
+    match chat {
+        Some(c) => Ok((shown, c)),
+        None if many => Err("RSCode đang mở hai tab trùng tên nên em không dám đoán. Sếp đóng bớt hoặc đổi tên một tab".into()),
+        None => Err(LOST.into()),
     }
-    Err(LOST.into())
 }
 
 pub fn reveal(t: &Target) -> R<()> {
