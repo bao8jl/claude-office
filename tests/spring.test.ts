@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Vector3, type SkinnedMesh } from "three";
 import { makeCat } from "../src/scene/cat.ts";
-import { HAIRS, lookKey, makePerson, OUTFITS, pickLook, rollLook, SMALL } from "../src/scene/person.ts";
+import { HAIRS, lookKey, makePerson, OUTFITS, pickLook, rollLook } from "../src/scene/person.ts";
 import { Spring, Swivel } from "../src/scene/spring.ts";
 import { HAMMOCK } from "../src/sim/layout.ts";
-import { newActor, Sim } from "../src/sim/sim.ts";
+import { newActor, Sim, SMALL } from "../src/sim/sim.ts";
 
 test("lò xo không vọt xa, tới đích ở mọi bước thời gian", () => {
 	for (const dt of [0, 0.001, 0.033, 0.2, 1, 30]) for (const z of [0.2, 0.45, 1]) {
@@ -29,7 +29,7 @@ test("30 và 5 hình/giây ra cùng một chuyển động; góc quay đường 
 
 test("người và mèo không văng xương khi nhảy chỗ hay khựng khung hình", () => {
 	const sim = new Sim(() => 0.3), cat = makeCat();
-	sim.update([{ id: "a", pid: 1, title: "", cwd: "", project: "x", action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true, chat: [], files: [], tokens: 0, model: "" }], 0);
+	sim.update([{ id: "a", pid: 1, title: "", cwd: "", project: "x", action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], app: "rscode", locked: "", chat: [], files: [], tokens: 0, model: "" }], 0);
 	const a = sim.actors.get("a")!;
 	for (const seed of [3, 7, 9, 18, 36]) {
 		const p = makePerson(seed, false), bones = (p.root.children[0] as SkinnedMesh).skeleton.bones;
@@ -60,8 +60,8 @@ test("12 nhân viên và 24 thực tập sinh: không cặp nào trùng tóc l�
 	assert.notEqual(one.hair, two.hair);
 });
 
-test("mỗi người không quá 4.000 tam giác, thực tập sinh bằng 70%", () => {
-	assert.equal(SMALL, 0.7);
+test("mỗi người không quá 4.000 tam giác, thực tập sinh bằng 80%", () => {
+	assert.equal(SMALL, 0.8);
 	for (let i = 0; i < 300; i++) {
 		const p = makePerson(i * 7919, i % 2 === 0, "#4f9d9a"), g = (p.root.children[0] as SkinnedMesh).geometry;
 		assert.ok(g.index!.count / 3 <= 4000, `${lookKey(p.look)}: ${g.index!.count / 3}`);

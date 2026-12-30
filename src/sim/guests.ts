@@ -3,14 +3,15 @@
 import { Spring, wrap } from "../scene/spring.ts";
 import { DOG_BED, DOOR, POND, W, type Spot } from "./layout.ts";
 import type { Nav, P } from "./nav.ts";
-import { DOG_BOWL, newPet, type Actor, type Pet, type Pose, type Sim } from "./sim.ts";
+import { LANE, patrol } from "./street.ts";
+import { DOG_BOWL, newPet, SMALL, type Actor, type Pet, type Pose, type Sim } from "./sim.ts";
 
 const { sin, cos, min, max, abs, hypot, atan2, exp, PI, floor } = Math;
 
-/** Cô tạp vụ, tài xế giao hàng, bác bảo vệ toà nhà, bạn giao trà sữa, khách ngồi sofa làm việc. */
+/** Cô tạp vụ, tài xế giao hàng, bác bảo vệ (chỉ tuần quanh ngoài nhà), bạn giao trà sữa, khách ngồi sofa làm việc. */
 export type Job = "cleaner" | "shipper" | "guard" | "tea" | "visitor";
 export type Act = "mop" | "pour" | "put" | "sit" | "look" | "call" | "phone";
-interface Task { act: Act; x: number; z: number; yaw: number; secs: number; /** Đầu kia của vệt lau. */ to?: P; /** Độ cao mặt quầy hay mặt bàn sẽ đặt đồ. */ top?: number }
+interface Task { act: Act; x: number; z: number; yaw: number; secs: number; /** Đầu kia của vệt lau. */ to?: P; /** Độ cao mặt quầy hay mặt bàn sẽ đặt đồ. */ top?: number; /** Lối đi ngoài phố tới chỗ này (bác bảo vệ). */ way?: P[] }
 interface Body { x: number; z: number; yaw: number; path: P[]; best: number; stuck: number; tries: number; ghost: number }
 
 export interface Guest {
@@ -24,6 +25,8 @@ export interface Guest {
 	hold: boolean;
 	/** Chưa được ghé lại trước lúc này. */
 	rest: number;
+	/** Bác bảo vệ đang giơ tay chào người quen này, còn bao lâu; âm là vừa chào xong, chưa chào ai nữa. */
+	hail: number; pal: Actor | null;
 }
 export type DogPose = "walk" | "stand" | "sit" | "lie" | "sleep" | "scratch" | "bow" | "sniff" | "eat";
 export interface Dog extends Body { pose: DogPose; wag: number; speed: number; until: number; pal: Body | null; far: number; hail: number; shy: number; plan: string; /** Đang nằm trong ổ: hình ở giữa ổ, còn x, z ở cạnh ổ. */ bed: boolean; /** Lúc được tìm đường lại, vì tìm đường tốn hơn mọi thứ khác. */ ask: number;
@@ -65,7 +68,7 @@ const TAKERS: Partial<Record<Job, string[]>> = { shipper: ["water", "coffee"], t
 const LANES = [[10.6, 7.8, 14.6, 7.8], [11.4, 3.5, 15.6, 3.5], [16.4, 6.2, 19.2, 6.2], [3.8, 8.6, 7.6, 8.6], [14.6, 8.9, 19, 8.9]];
 /** Chỗ đứng tưới và hướng nhìn vào chậu cây. */
 const PLANTS = [[1.45, 5.85, -PI / 2], [8.3, 2, PI / 2], [9.62, 6.75, PI], [22.35, 4.75, 0]];
-const PACE = 1.85, OUT = { x: -1.3, z: DOOR.z };
+const PACE = 1.85, HASTE = 2.6, BEAT = 1.35, OUT = { x: -1.3, z: DOOR.z };
 
 const body = (x: number, z: number, yaw = 0) => ({ x, z, yaw, path: [] as P[], best: Infinity, stuck: 0, tries: 0, ghost: 0 });
 
@@ -84,26 +87,32 @@ export class Guests {
 	/** Còn bao lâu nữa có người ghé. */
 	next = 25;
 	private sim!: Sim; private nav!: Nav; private hour = 12; private seen = new Set<string>();
+	private depth = 0;
 	private px = 0; private pz = 0;
 	private rand: () => number;
 
 	constructor(rand: () => number = Math.random) {
 		this.rand = rand;
 		this.guests = JOBS.map(job => ({
-			job, on: false, todo: [], act: null, time: 0, age: 0, load: 0, down: { x: 0, y: 0, z: 0 }, can: false, hold: false, rest: 0,
-			a: { ...body(OUT.x, OUT.z, PI / 2), id: `guest-${job}`, role: "worker", parent: "", y: 0, pose: "stand", mode: "at", shown: "idle", shownAt: 0, next: "idle", spot: null, leaving: false, gone: false, carry: false, greet: 0, drink: null, idleAt: 0, plan: null, fun: "", moved: 0, slide: 0, edge: { x: 0, z: 0 }, born: 0 } as Actor,
+			job, on: false, todo: [], act: null, time: 0, age: 0, load: 0, down: { x: 0, y: 0, z: 0 }, can: false, hold: false, rest: 0, hail: 0, pal: null,
+			a: { ...body(OUT.x, OUT.z, PI / 2), id: `guest-${job}`, role: "worker", parent: "", y: 0, pose: "stand", mode: "at", shown: "idle", shownAt: 0, next: "idle", spot: null, leaving: false, gone: false, carry: false, greet: 0, drink: null, idleAt: 0, plan: null, fun: "", moved: 0, slide: 0, edge: { x: 0, z: 0 }, born: 0, trip: null } as Actor,
 		}));
 	}
 
 	tick(sim: Sim, hour: number, dt: number) {
 		this.t += dt; this.hour = hour;
-		if (sim !== this.sim) { this.sim = sim; this.seen.clear(); for (const id of sim.actors.keys()) this.seen.add(id); this.dog.heard = this.turtle.fed = 0; }
+		if (sim !== this.sim) {
+			// Khách đang ở ngoài phố của văn phòng cũ thì coi như đã đi.
+			for (const g of this.guests) if (g.a.trip) { g.a.trip = null; this.gone(g); }
+			this.sim = sim; this.depth = sim.layout.depth; this.seen.clear(); for (const id of sim.actors.keys()) this.seen.add(id); this.dog.heard = this.turtle.fed = 0;
+		}
 		if (sim.nav !== this.nav) this.moved(sim.nav);
 		this.come(dt);
-		sim.doorway = false;
+		sim.doorway = false; sim.visitors.length = 0;
 		for (const g of this.guests) {
 			if (g.on && g.a.x < 1.6 && abs(g.a.z - DOOR.z) < 1.6) sim.doorway = true;
 			if (g.on) this.live(g, dt);
+			if (g.on && !g.a.trip) sim.visitors.push(g.a);
 			else if (g.load === 2) for (const a of sim.actors.values()) if (a.mode === "at" && a.spot && TAKERS[g.job]?.includes(a.spot.kind)) g.load = 0;
 		}
 		this.tickDog(dt); this.tickBall(dt); this.tickTurtle(dt); this.tickRobot(dt); this.tickGecko(dt);
@@ -114,12 +123,15 @@ export class Guests {
 	/** Phòng vừa dài ra hay thu lại: ai đứng chỗ không còn thì về ô gần nhất, mọi đường đi tìm lại. */
 	private moved(nav: Nav) {
 		this.nav = nav;
+		// Vòng tuần dài theo phòng: những chỗ dừng phía trước dời theo.
+		const old = this.depth, by = (this.depth = this.sim.layout.depth) - old;
+		for (const g of this.guests) for (const k of g.todo) for (const p of k.way ?? []) if (p.z > old) p.z += by;
 		const fix = (b: Body) => {
 			if (!nav.ok(b.x, b.z)) { const c = nav.nearest(b.x, b.z); if (c >= 0) Object.assign(b, nav.center(c)); }
 			const end = b.path.at(-1);
 			if (end) this.route(b, end);
 		};
-		for (const g of this.guests) if (g.on && g.a.y < 0.05 && (g.a.mode === "walk" || g.a.mode === "at")) fix(g.a);
+		for (const g of this.guests) if (g.on && !g.a.trip && g.a.y < 0.05 && (g.a.mode === "walk" || g.a.mode === "at")) fix(g.a);
 		for (const b of [this.dog, this.turtle, this.robot]) fix(b);
 	}
 
@@ -148,10 +160,10 @@ export class Guests {
 	private shun(b: Body, r: number): boolean {
 		this.px = this.pz = 0;
 		const look = (o: Actor) => {
-			if (o === b || o.y > 0.1 || o.gone || abs(o.x - b.x) > 2.6 || abs(o.z - b.z) > 2.6) return;
+			if (o === b || o.y > 0.1 || o.trip || abs(o.x - b.x) > 2.6 || abs(o.z - b.z) > 2.6) return;
 			const n = o.mode === "walk" ? o.path[0] : undefined, dx = n ? n.x - o.x : 0, dz = n ? n.z - o.z : 0, d = hypot(dx, dz), s = d > 0.01 ? min(1.5, d + 0.3) / d : 0;
 			// Cửa ra vào hẹp nên được đứng sát hơn.
-			this.away(b, o.x, o.z, dx * s, dz * s, (min(o.x, b.x) < 0.6 ? 0.52 : n ? 0.82 : 0.68) * r);
+			this.away(b, o.x, o.z, dx * s, dz * s, (min(o.x, b.x) < 0.6 ? 0.52 : n ? 0.82 : 0.78) * r);
 		};
 		for (const o of this.sim.actors.values()) look(o);
 		for (const g of this.guests) if (g.on) look(g.a);
@@ -210,18 +222,20 @@ export class Guests {
 		for (const g of this.guests) if (g.on) here++;
 		if (here >= 2) return;
 		for (const a of this.sim.actors.values()) if (a.x < 0.8 && abs(a.z - DOOR.z) < 1.5) return;
-		const odds = (g: Guest) => g.on || g.rest > this.t || (HOURS[g.job].staff && !this.sim.actors.size) ? 0 : chance(g.job, this.hour);
+		const odds = (g: Guest) => g.on || g.rest > this.t || (HOURS[g.job].staff && !this.sim.staffed) ? 0 : chance(g.job, this.hour);
 		let left = this.rand() * this.guests.reduce((n, g) => n + odds(g), 0);
 		const g = left > 0 ? this.guests.find(g => (left -= odds(g)) < 0) : undefined;
 		if (g && this.arrive(g)) this.next = 110 + this.rand() * 150;
 	}
-	/** Cho một người vào cửa với danh sách việc của vai đó. False nếu nhà chưa có lối đi. */
+	/** Cho một người từ đầu phố đi tới với danh sách việc của vai đó. False nếu nhà chưa có lối đi. */
 	arrive(g: Guest, can = this.rand() < 0.5): boolean {
-		Object.assign(g.a, { x: OUT.x, z: OUT.z, y: 0, yaw: PI / 2, mode: "at", pose: "stand", spot: null, path: [], stuck: 0, tries: 0, ghost: 0, slide: 0, drink: null });
-		if (!this.nav.path(g.a, { x: 2, z: DOOR.z })) return false;
+		const a = g.a;
+		Object.assign(a, { x: OUT.x, z: OUT.z, y: 0, yaw: PI / 2, mode: "at", pose: "stand", spot: null, path: [], stuck: 0, tries: 0, ghost: 0, slide: 0, drink: null });
+		if (!this.nav.path(a, { x: 2, z: DOOR.z })) return false;
 		g.can = can;
-		Object.assign(g, { on: true, act: null, time: 0, age: 0, load: g.job === "shipper" || g.job === "tea" ? 1 : 0, todo: this.tasks(g).filter(k => this.nav.ok(k.x, k.z)) });
-		this.dog.hail = 9; this.dog.pal = g.a; this.dog.until = 0;
+		a.trip = this.sim.street.come(a, g.job === "guard" ? PACE : HASTE); a.mode = "walk"; a.pose = "walk";
+		if (g.job === "guard") this.sim.street.lead(a.trip, [{ x: LANE.west, z: this.sim.layout.depth + LANE.front }]);
+		Object.assign(g, { on: true, act: null, time: 0, age: 0, hail: 0, pal: null, load: g.job === "shipper" || g.job === "tea" ? 1 : 0, todo: this.tasks(g).filter(k => k.way || this.nav.ok(k.x, k.z)) });
 		return true;
 	}
 	private some<T>(list: T[], n: number): T[] {
@@ -234,10 +248,12 @@ export class Guests {
 		switch (g.job) {
 			case "cleaner": return g.can ? this.some(PLANTS, 3).map(([x, z, yaw]) => at("pour", x, z, yaw, 7 + r() * 4))
 				: this.some(LANES, 3).map(([x, z, u, w]) => at("mop", x, z, atan2(u - x, w - z), 34 + r() * 14, { to: { x: u, z: w } }));
-			case "shipper": return [at("put", 15.92, 2.3, PI, 2.6, { top: 0 }), at("phone", 13.6, 4, PI / 4, 6 + r() * 4)];
+			case "shipper": return [at("put", 15.92, 2.3, PI, 2.6, { top: 0 }), at("phone", 14.8, 6.5, PI / 4, 6 + r() * 4)];
 			case "guard": {
-				const back = this.sim.layout.depth - 2.9;
-				return [at("look", 8.2, 6.9, 2.4, 4), at("look", 12, 4, PI, 5), at("look", 18.6, 5.2, 2.6, 5), at("look", 21.6, min(back, 9.6), -0.6, 4), at("look", 12.4, 9.5, 0, 4), at("look", 5.4, 5.4, -2.5, 6)];
+				const out: Task[] = [];
+				let way: P[] = [];
+				for (const b of patrol(this.sim.layout.depth)) { way.push(b); if (b.secs) { out.push(at(b.hi ? "call" : "look", b.x, b.z, b.yaw!, b.secs + r() * 2, { way })); way = []; } }
+				return out;
 			}
 			case "tea": return [at("put", 19.3, 4.5, PI, 2.8, { top: 0.42 }), at("call", 17.4, 6.1, PI / 4, 9)];
 			case "visitor": return [at("sit", 18.6, 5, 0, 140 + r() * 110), at("look", 5, 4.6, -2.4, 14)];
@@ -253,7 +269,39 @@ export class Guests {
 	}
 	private finish(g: Guest) { g.todo.shift(); g.act = null; g.time = 0; if (g.a.mode !== "rising") g.a.mode = "at"; g.a.pose = "stand"; }
 
+	/** Ngoài phố: đi làm, đi về, và cả buổi tuần của bác bảo vệ. */
+	private outside(g: Guest, dt: number) {
+		const a = g.a, t = a.trip!, s = this.sim.street, k = t.out ? undefined : g.todo[0], guard = g.job === "guard";
+		g.age += dt;
+		if (guard && this.greet(g, dt)) { s.walk(t, dt, true); return; }
+		if (g.act === null) {
+			a.pose = "walk"; a.mode = "walk";
+			if (!s.walk(t, dt)) return;
+			if (t.out) { s.end(t); a.trip = null; this.gone(g); return; }
+			if (!guard) { s.end(t); a.trip = null; a.path.length = 0; a.mode = "at"; this.dog.hail = 9; this.dog.pal = a; this.dog.until = 0; return; }
+			// Vừa tới đầu vòng, hay hết một vòng: còn sớm thì đi vòng nữa, không thì về.
+			if (!k) { if (g.age < 170) g.todo = this.tasks(g); else { s.away(t); t.top = PACE; return; } }
+			if (k?.way!.length) { s.lead(t, k.way!); k.way!.length = 0; t.top = BEAT; return; }
+			if (!k) return;
+			g.act = k.act; g.time = 0;
+		}
+		s.walk(t, dt, true);
+		a.mode = "at"; a.pose = k!.act === "call" && g.time < 2.6 ? "raise" : "stand";
+		// Lia đèn chầm chậm quanh chỗ cần xem.
+		this.face(a, k!.yaw + (k!.act === "look" ? 0.4 * sin(g.time * 1.1) : 0), dt, 4);
+		if ((g.time += dt) > k!.secs) { g.todo.shift(); g.act = null; }
+	}
+	/** Gặp người quen ngoài phố thì dừng lại giơ tay chào. */
+	private greet(g: Guest, dt: number): boolean {
+		const a = g.a;
+		g.hail -= dt;
+		if (g.hail < -9) for (const o of this.sim.actors.values()) if (o.trip && o !== g.pal && hypot(o.x - a.x, o.z - a.z) < 3.4) { g.hail = 1.9; g.pal = o; o.watch = a; o.watchAt = this.sim.t + 2; break; }
+		if (g.hail <= 0 || !g.pal) return false;
+		a.mode = "at"; a.pose = "raise"; this.face(a, atan2(g.pal.x - a.x, g.pal.z - a.z), dt);
+		return true;
+	}
 	private live(g: Guest, dt: number) {
+		if (g.a.trip) return this.outside(g, dt);
 		const a = g.a, k = g.todo[0];
 		// Ở quá lâu mà việc chưa xong (cứ bị chen mãi): thôi, về.
 		if ((g.age += dt) > 420 && g.todo.length && g.load !== 2) g.todo.length = 0;
@@ -269,7 +317,7 @@ export class Guests {
 		if (!k) {
 			if (a.mode !== "walk") { a.mode = "walk"; if (!this.route(a, OUT)) return this.gone(g); }
 			a.pose = "walk";
-			if (this.walk(a, PACE, dt) || a.x < -1.2) this.gone(g);
+			if (this.walk(a, PACE, dt) || a.x < -1.2) a.trip = this.sim.street.leave(a, PACE, true);
 			return;
 		}
 		if (g.act === null) {
@@ -280,7 +328,7 @@ export class Guests {
 			}
 			if (a.mode === "walk") {
 				a.pose = "walk";
-				if (!this.walk(a, g.job === "guard" ? 1.35 : PACE, dt)) return;
+				if (!this.walk(a, PACE, dt)) return;
 				// Bị dạt khỏi đường ở bước cuối thì nhịp sau tự tìm lại.
 				a.mode = "at";
 				return;
@@ -345,21 +393,27 @@ export class Guests {
 		return p;
 	}
 	private tickDog(dt: number) {
-		const d = this.dog, cat = this.sim.cat, t = this.t, p = this.note("dog", d, !d.game && d.hail <= 0 && d.pose !== "sleep" && d.plan !== "call" && d.plan !== "cat");
+		const d = this.dog, cat = this.sim.cat, t = this.t, p = this.note("dog", d, !d.game && d.hail <= 0 && d.pose !== "sleep" && d.plan !== "call" && d.plan !== "wake" && d.plan !== "cat");
 		if (this.seen.size > this.sim.actors.size) for (const id of this.seen) if (!this.sim.actors.has(id)) this.seen.delete(id);
-		for (const a of this.sim.actors.values()) if (!this.seen.has(a.id)) {
+		for (const a of this.sim.actors.values()) if (a.trip) this.seen.delete(a.id); else if (!this.seen.has(a.id)) {
 			this.seen.add(a.id);
 			// Người hay chơi với mình tới thì mừng lâu hơn.
 			if (a.x < 0.5) { d.hail = p.fond[a.id] ? 16 : 8; d.pal = a; d.until = 0; }
 		}
-		if (d.hail > 0 || p.petter || p.called > d.heard) d.bed = false;
+		if (d.hail > 0 || p.petter) d.bed = false;
 		// Không đứng đè lên mèo; lúc đi thì chỉ dạt ngang một chút.
 		const cx = d.x - cat.x, cz = d.z - cat.z, by = hypot(cx, cz);
-		if (by < 0.6 && !d.bed && d.pose !== "eat") this.shift(d, cx / (by || 1) * 0.9 * dt, cz / (by || 1) * 0.9 * dt);
+		if (by < (d.pose === "lie" || d.pose === "sleep" ? 0.7 : 0.95) && !d.bed && d.pose !== "eat") this.shift(d, cx / (by || 1) * 0.9 * dt, cz / (by || 1) * 0.9 * dt);
 		if (this.play(d, p, dt)) return;
 		d.love = max(0, d.love - 2 * dt);
 		if (p.called > d.heard) {
-			d.heard = p.called; d.pal = null; d.hail = 0; d.path.length = 0; d.until = t + 9; d.pose = "stand";
+			// Đang ngủ thì ngẩng dậy vẫy đuôi ngay tại ổ cho sếp thấy, rồi mới chạy ra.
+			const down = d.bed || d.pose === "sleep" || d.pose === "lie";
+			d.heard = p.called; d.pal = null; d.hail = 0; d.path.length = 0; d.wag = 1; d.pose = "sit"; d.plan = "wake"; d.until = down ? t + 1.1 : t;
+		}
+		if (d.plan === "wake") {
+			if (t < d.until) return;
+			d.bed = false; d.pose = "stand"; d.until = t + 9;
 			this.go(d, "call", W / 2, 7, 2.9); d.plan = "call";
 		}
 		if (d.plan === "call") {
@@ -464,7 +518,7 @@ export class Guests {
 		} else if (d.step === 1 && a) {
 			this.toward(d, a, dt);
 			if (now < p.cue) return;
-			const to = p.aim!, k = a.role === "intern" ? 0.7 : 1, l = hypot(to.x - a.x, to.z - a.z) || 1, ux = (to.x - a.x) / l, uz = (to.z - a.z) / l;
+			const to = p.aim!, k = a.role === "intern" ? SMALL : 1, l = hypot(to.x - a.x, to.z - a.z) || 1, ux = (to.x - a.x) / l, uz = (to.z - a.z) / l;
 			// Rơi xuống ở khoảng ba phần tư đường, còn lại là nảy và lăn.
 			b.x = a.x + ux * 0.35 * k; b.z = a.z + uz * 0.35 * k; b.y = 1.35 * k; b.vx = ux * l * 0.62; b.vz = uz * l * 0.62; b.vy = 2.1; b.at = "loose";
 			d.step = 2; d.ask = t + 0.25; d.from = 0;
@@ -503,12 +557,13 @@ export class Guests {
 	}
 	private friend(p: Body): boolean {
 		const a = p as Actor;
-		return this.sim.actors.get(a.id) === a ? !a.gone && !(a.leaving && a.x < 0.6) : this.guests.some(g => g.a === a && g.on);
+		return this.sim.actors.get(a.id) === a ? !a.trip && !(a.leaving && a.x < 0.6) : this.guests.some(g => g.a === a && g.on && !a.trip);
 	}
 	/** Đi theo một người, giữ khoảng cách; họ dừng thì ngồi cạnh nhìn lên. */
 	private follow(d: Dog, p: Body, far: number, speed: number, dt: number) {
 		// Người còn ở ngoài cửa thì đợi ở trong, chếch một bên cho họ vào.
-		const out = p.x < 1.3, x = out ? 2.1 : p.x, z = out ? DOOR.z + 0.9 : p.z, l = out ? hypot(x - d.x, z - d.z) + far - 0.2 : hypot(x - d.x, z - d.z), end = d.path[d.path.length - 1];
+		// Người vào ghế băng thì đợi ngoài đầu lối, lối đó hẹp hơn cả thân chó.
+		const door = p.x < 1.3, bench = p.z < 1.5 && p.x < 4.6, out = door || bench, x = door ? 2.1 : bench ? 4.95 : p.x, z = door ? DOOR.z + 0.9 : bench ? 1.3 : p.z, l = out ? hypot(x - d.x, z - d.z) + far - 0.2 : hypot(x - d.x, z - d.z), end = d.path[d.path.length - 1];
 		if (l > far + 0.5 && this.t > d.ask && (!end || hypot(end.x - x, end.z - z) > 0.9)) { d.ask = this.t + 0.5; this.route(d, { x, z }); }
 		if (d.path.length && l > far) { d.pose = "walk"; d.speed = l > far + 1.2 ? speed : 1.2; this.walk(d, d.speed, dt, 0.85, 8); return; }
 		d.path.length = 0;
@@ -532,13 +587,13 @@ export class Guests {
 		const s = this.sim, night = !within(this.hour, 6, 22), r = this.rand();
 		// Vừa nằm dậy thì gãi tai, vươn vai một nhịp đã.
 		if (d.pose === "lie" || d.pose === "sleep") { d.pose = r < 0.6 ? "scratch" : "bow"; d.until = this.t + (r < 0.6 ? 3.2 : 1.8); d.plan = "wake"; return; }
-		if (night || !s.actors.size) { if (hypot(d.x - MAT.x, d.z - MAT.z) < 0.3) { d.plan = "home"; d.pose = "sleep"; d.until = this.t + 60 + r * 90; } else if (!this.go(d, "home", MAT.x, MAT.z, 1)) d.pose = "sleep"; return; }
+		if (night || !s.staffed) { if (hypot(d.x - MAT.x, d.z - MAT.z) < 0.3) { d.plan = "home"; d.pose = "sleep"; d.until = this.t + 60 + r * 90; } else if (!this.go(d, "home", MAT.x, MAT.z, 1)) d.pose = "sleep"; return; }
 		if (r < 0.3 && d.plan !== "desk") {
 			const list = [...s.actors.values()].filter(a => a.y > 0.1 && a.spot?.kind === "desk"), a = list[floor(this.rand() * list.length)];
-			if (a?.spot && this.go(d, "desk", a.spot.x - 1.05, a.spot.z - 0.25, 1.25)) return;
+			if (a?.spot && this.go(d, "desk", a.spot.x - 1.15, a.spot.z - 0.25, 1.25)) return;
 		} else if (r < 0.55 && d.plan !== "pal") {
 			const list: Body[] = [...s.actors.values()].filter(a => a.mode === "walk" && a.x > 1 && !a.leaving);
-			for (const g of this.guests) if (g.on) list.push(g.a);
+			for (const g of this.guests) if (g.on && !g.a.trip) list.push(g.a);
 			let left = this.rand() * list.reduce((n, b) => n + this.bond(b), 0);
 			const p = list.find(b => (left -= this.bond(b)) < 0);
 			if (p) { d.pal = p; d.plan = "pal"; d.far = 1.1 + this.rand() * 0.5; d.until = this.t + 14 + this.rand() * 14; return; }
@@ -582,8 +637,8 @@ export class Guests {
 	}
 	private tickRobot(dt: number) {
 		const b = this.robot;
-		let quiet = !this.guests.some(g => g.on);
-		for (const a of this.sim.actors.values()) if (a.mode !== "at" || (a.pose !== "sleep" && a.pose !== "nap" && a.pose !== "hammock")) quiet = false;
+		let quiet = !this.guests.some(g => g.on && !g.a.trip);
+		for (const a of this.sim.actors.values()) if (!a.trip && (a.mode !== "at" || (a.pose !== "sleep" && a.pose !== "nap" && a.pose !== "hammock"))) quiet = false;
 		if (!b.on) {
 			if (!quiet) { b.until = this.t + 20; return; } // vắng một lúc rồi mới chạy
 			if (this.t > b.until) { b.on = true; b.home = false; b.until = this.t + 150 + this.rand() * 100; b.path.length = 0; }
@@ -610,7 +665,7 @@ export class Guests {
 	}
 	private tickGecko(dt: number) {
 		const g = this.gecko, night = !within(this.hour, 5.5, 18.6);
-		if (!g.on) { if (night && this.t > g.until) { g.on = true; g.x = 9.5 + this.rand() * 1.4; g.y = 4.12; g.tx = g.x; g.ty = 3.82; g.run = true; } return; }
+		if (!g.on) { if (night && this.t > g.until) { g.on = true; g.x = 9.5 + this.rand() * 1.4; g.y = 4.12; g.tx = g.x; g.ty = 3.9; g.run = true; } return; }
 		const dx = g.tx - g.x, dy = g.ty - g.y, d = hypot(dx, dy);
 		if (g.run) {
 			g.dir = wrap(g.dir + wrap(atan2(dx, dy) - g.dir) * (1 - exp(-16 * dt)));
@@ -624,7 +679,7 @@ export class Guests {
 		g.run = true;
 		if (!night) { g.tx = g.x; g.ty = 4.14; return; }
 		const w = this.rand() * PI * 2, l = 0.15 + this.rand() * 0.6;
-		g.tx = min(11.1, max(9.3, g.x + sin(w) * l)); g.ty = min(3.95, max(3.74, g.y + cos(w) * l * 0.5));
+		g.tx = min(11.1, max(9.3, g.x + sin(w) * l)); g.ty = min(4.02, max(3.86, g.y + cos(w) * l * 0.5));
 	}
 	private fly(b: Bird, land: Bird["land"]): boolean {
 		if (land === "ground") {

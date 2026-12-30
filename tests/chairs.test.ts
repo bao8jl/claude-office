@@ -10,7 +10,7 @@ import { Sim } from "../src/sim/sim.ts";
 import type { Action, Worker } from "../src/types.ts";
 
 test("ghế kéo ra khi đứng lên, về chỗ khi ngồi, rồi nằm yên", () => {
-	const w: Worker = { id: "a", pid: 1, title: "", cwd: "", project: "X", action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true, chat: [], files: [], tokens: 0, model: "" };
+	const w: Worker = { id: "a", pid: 1, title: "", cwd: "", project: "X", action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], app: "rscode", locked: "", chat: [], files: [], tokens: 0, model: "" };
 	const sim = new Sim(() => 0.5), chairs = makeChairs(), top = chairs.root.children[1] as THREE.InstancedMesh;
 	const run = (s: number, action: Action, dt: number) => {
 		w.action = action; sim.update([w], 0);
@@ -36,7 +36,7 @@ test("ghế kéo ra khi đứng lên, về chỗ khi ngồi, rồi nằm yên", 
 test("ghế không xoay loạn: quay cùng người, không quá nửa vòng cho một lần ngồi, luôn về yên", () => {
 	const JOBS: Action[] = ["write", "read", "wait", "command", "idle", "think", "wait", "error", "write", "delegate"];
 	for (const dt of [0.03, 0.2]) for (const seed of [1, 2, 3]) {
-		const w: Worker = { id: "a", pid: 1, title: "", cwd: "", project: "X", action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true, chat: [], files: [], tokens: 0, model: "" };
+		const w: Worker = { id: "a", pid: 1, title: "", cwd: "", project: "X", action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], app: "rscode", locked: "", chat: [], files: [], tokens: 0, model: "" };
 		let n = seed;
 		const sim = new Sim(() => (n = (n * 16807) % 2147483647) / 2147483647), chairs = makeChairs(), top = chairs.root.children[1] as THREE.InstancedMesh, body = makePerson(3, false);
 		sim.update([w], 0); chairs.rows(1);

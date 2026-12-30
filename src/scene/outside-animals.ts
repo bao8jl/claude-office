@@ -4,10 +4,11 @@ import { BEND, G, Kit, mix, POND, Shades, Troupe, TURN } from "./outside-kit.ts"
 import { want } from "./outside-day.ts";
 import { blob, tube } from "./outside-people.ts";
 import { ROOFS, WIRES } from "./outside-town.ts";
-import type { Car } from "./outside-traffic.ts";
+import { METRO, type Car } from "./outside-traffic.ts";
 import type { Walker } from "./outside-walk.ts";
 import { C } from "./palette.ts";
 import { Spring, Swivel } from "./spring.ts";
+import { W } from "../sim/layout.ts";
 
 const BODY = new THREE.SphereGeometry(1, 7, 4).toNonIndexed(), FEATHER = new THREE.SphereGeometry(1, 6, 2).toNonIndexed(), TAU = Math.PI * 2;
 const { sin, cos, min, max, hypot, atan2, PI } = Math, clamp = THREE.MathUtils.clamp, ease = (k: number) => k * k * (3 - 2 * k);
@@ -44,7 +45,9 @@ interface Bird { dove: boolean; at: number; x: number; y: number; z: number; fro
 /** Chỗ bồ câu xuống nhặt thóc: x, z (tính từ mép nam phòng khi `front`), bán kính. */
 export const PATCHES = [{ x: 7, z: 3.5, r: 1.05, front: true }, { x: 16.4, z: 9.6, r: 1.05, front: true }, { x: 27.2, z: 6.8, r: 0.9, front: false }];
 /** Chỗ mèo hoang đi dạo trong sân, tránh lối người đi. */
-const GARDEN: [number, number][] = [[7.4, 7.4], [10.6, 11.2], [14.8, 11.4], [19, 13.6], [15.2, 13.4], [8.6, 14.4]];
+const GARDEN: [number, number][] = [[7.4, 7.4], [10.6, 11.2], [14.8, 11.4], [19, 13.6], [15.2, 13.4], [17.8, 16]];
+/** Chim bay ngang phòng thì cao ít nhất chừng này: trên đầu tường và mái cửa. */
+export const CLEAR = 5;
 const HOME = new THREE.Vector3(-34, 24, -44);
 
 export function makeAnimals(random: () => number, into: THREE.Object3D | null, shades: Shades | null, walkers: Walker[], cars: Car[]) {
@@ -66,8 +69,8 @@ export function makeAnimals(random: () => number, into: THREE.Object3D | null, s
 		c.from.set(c.x, c.y, c.z);
 		if (!c.row) { let j = c.j; while (j === c.j) j = Math.floor(random() * GARDEN.length); c.j = j; mark(c, j, 0, c.to); c.mode = "walk"; return; }
 		const list = ROOFS[c.row], way = c.end ? 1 : -1, n = c.j + way;
-		// Tới cuối nóc nhà: nhảy sang nhà bên nếu không chênh quá, không thì quay lại
-		if (random() < 0.65 && n >= 0 && n < list.length && Math.abs(list[n][2] - list[c.j][2]) < 2.6) { const e = way > 0 ? 0 : 1; mark(c, n, e, c.to); if (hypot(c.to.x - c.x, c.to.z - c.z) < 3.4 && hypot(c.x - mark(c, c.j, c.end, SPOT).x, c.z - SPOT.z) < 0.1) { c.j = n; c.end = e; c.mode = "jump"; c.t = 0; return; } }
+		// Tới cuối nóc nhà: nhảy sang nhà bên nếu không chênh quá và chưa có mèo khác, không thì quay lại
+		if (random() < 0.65 && n >= 0 && n < list.length && !cats.some(o => o !== c && o.row === c.row && o.j === n) && Math.abs(list[n][2] - list[c.j][2]) < 2.6) { const e = way > 0 ? 0 : 1; mark(c, n, e, c.to); if (hypot(c.to.x - c.x, c.to.z - c.z) < 3.4 && hypot(c.x - mark(c, c.j, c.end, SPOT).x, c.z - SPOT.z) < 0.1) { c.j = n; c.end = e; c.mode = "jump"; c.t = 0; return; } }
 		c.end = 1 - c.end; mark(c, c.j, c.end, c.to); c.mode = "walk";
 	}
 	function prowl(c: Cat, night: number, dt: number) {
@@ -103,7 +106,14 @@ export function makeAnimals(random: () => number, into: THREE.Object3D | null, s
 		return { dove, at: -1, x: HOME.x, y: HOME.y, z: HOME.z, from: new THREE.Vector3(), to: new THREE.Vector3(), u: 1, long: 1, wait: random() * 20, lift: 3, yaw: new Swivel(), hop: 0, seed: random() * 9, mode: "home", a: dye(dove ? [C.steel, mix(C.steel, C.plum, 0.3), C.white][i % 3] : mix(C.wood, C.woodDark, random() * 0.6)), b: dye(dove ? mix(C.teal, C.plum, 0.4) : C.woodLight), gx: 0, gz: 0 };
 	});
 	const taken = (n: number) => birds.some(b => !b.dove && b.at === n);
-	function fly(b: Bird, x: number, y: number, z: number, lift: number) { b.from.set(b.x, b.y, b.z); b.to.set(x, y, z); b.u = 0; b.long = 0.55 + hypot(x - b.x, y - b.y, z - b.z) / 7.5; b.lift = lift; b.mode = "fly"; }
+	/** Vòng bay: dốc lúc cất cánh và lúc đáp, ở giữa lượn ngang. */
+	const arc = (u: number) => 1 - (2 * u - 1) ** 4;
+	function fly(b: Bird, x: number, y: number, z: number, lift: number) {
+		b.from.set(b.x, b.y, b.z); b.to.set(x, y, z); b.u = 0; b.mode = "fly";
+		// Đường bay cắt ngang văn phòng thì nâng lên cho qua hẳn đầu tường.
+		for (let i = 1; i < 60; i++) { const u = i / 60, k = ease(u), px = b.x + (x - b.x) * k, pz = b.z + (z - b.z) * k; if (px > -0.8 && px < W + 0.8 && pz > -0.8 && pz < depth + 0.8) lift = max(lift, (CLEAR - b.y - (y - b.y) * k) / arc(u)); }
+		b.lift = lift; b.long = 0.55 + hypot(x - b.x, Math.abs(y - b.y) + lift, z - b.z) / 7.5;
+	}
 	/** Chỗ nhặt thóc mới, không chen vào con khác. */
 	function peck(b: Bird) {
 		const p = PATCHES[b.at];
@@ -125,7 +135,7 @@ export function makeAnimals(random: () => number, into: THREE.Object3D | null, s
 		if (b.mode === "fly") {
 			b.u += dt / b.long;
 			const u = min(1, b.u), k = ease(u), y0 = b.y, x0 = b.x, z0 = b.z;
-			b.x = b.from.x + (b.to.x - b.from.x) * k; b.z = b.from.z + (b.to.z - b.from.z) * k; b.y = b.from.y + (b.to.y - b.from.y) * k + b.lift * 4 * u * (1 - u) * (b.at < 0 ? 0 : 1);
+			b.x = b.from.x + (b.to.x - b.from.x) * k; b.z = b.from.z + (b.to.z - b.from.z) * k; b.y = b.from.y + (b.to.y - b.from.y) * k + b.lift * arc(u);
 			if (hypot(b.x - x0, b.z - z0) > 1e-5) b.yaw.to(atan2(b.x - x0, b.z - z0), 12, 1, dt);
 			pitch = clamp(-(b.y - y0) / (dt * 9 || 1), -0.7, 0.5) - (u > 0.85 ? 0.5 : 0); flap = 0.25 + 0.95 * sin(t * (b.dove ? 38 : 56)) * (u > 0.45 && u < 0.7 ? 0.35 : 1);
 			if (u >= 1) { if (b.at < 0) { b.mode = "home"; b.wait = random() * 8; return; } b.mode = "rest"; b.wait = 8 + random() * 25; b.hop = 0; }
@@ -170,11 +180,12 @@ export function makeAnimals(random: () => number, into: THREE.Object3D | null, s
 			if ((flush -= dt) < 0) { flock = (flock + 1 + Math.floor(random() * 2)) % PATCHES.length; flush = 35 + random() * 50; }
 			const here = want("birds", hour);
 			for (let i = 0; i < birds.length; i++) wing(birds[i], i, here, dt);
+			// Sang vườn bên phải thì vòng qua bụi ở góc (số 3), khỏi băng ngang phòng.
 			// Bướm chập chờn quanh bụi hoa, lâu lâu đổi bụi; chiều xuống thì nhỏ dần rồi khuất vào lá
 			const day = want("butterflies", hour);
 			for (let i = 0; i < flits.length; i++) {
 				const f = flits[i], s = flitted[i].to(day > i / 6 ? 1 : 0, 0.8, 1, dt);
-				if ((f.t -= dt) < 0) { f.t = 7 + random() * 12; f.at = Math.floor(random() * FLOWERS.length); }
+				if ((f.t -= dt) < 0) { f.t = 7 + random() * 12; const to = Math.floor(random() * FLOWERS.length); f.at = FLOWERS[to][2] === FLOWERS[f.at][2] || f.at === 3 ? to : 3; }
 				if (s < 0.02) continue;
 				const p = FLOWERS[f.at], t = clock + f.seed, x = f.x.to(p[0], 0.7, 1, dt), z = f.z.to(p[1] + (p[2] ? depth : 0), 0.7, 1, dt), vx = f.x.v + cos(t * 1.1) * 0.7, vz = f.z.v - sin(t * 0.9) * 0.6;
 				pose.fill(0); pose[0] = 0.35 + 0.95 * sin(t * 21) * (0.55 + 0.45 * sin(t * 1.7));
@@ -187,7 +198,9 @@ export function makeAnimals(random: () => number, into: THREE.Object3D | null, s
 				const b = bats[i], s = b.k.to(dusk > (i + 0.5) / 5 ? 1 : 0, 0.5, 1, dt);
 				if (s < 0.01) continue;
 				const t = clock * (0.8 + i * 0.07) + b.seed * 3, cx = BEND - TURN + 7 + i * 3.2, x = cx + 6.5 * sin(t * 0.62) + 1.2 * sin(t * 2.3), z = -7.6 + 3.1 * sin(t * 0.97 + i) + 0.8 * cos(t * 2.9), y = 4.4 + sin(t * 1.4) * 0.9, k = 1 - s;
-				const nx = x + (HOME.x - x) * k, ny = y + (HOME.y - y) * k, nz = z + (HOME.z - z) * k;
+				let nx = x + (HOME.x - x) * k, nz = z + (HOME.z - z) * k;
+				const ny = y + (HOME.y - y) * k;
+				for (const p of METRO.piers) { const d = hypot(nx - p, nz - METRO.z); if (d > 0 && d < 1.1) { nx = p + (nx - p) * 1.1 / d; nz = METRO.z + (nz - METRO.z) * 1.1 / d; } } // lượn vòng qua trụ metro
 				if (hypot(nx - b.x, nz - b.z) > 1e-5) b.yaw.to(atan2(nx - b.x, nz - b.z), 10, 1, dt);
 				b.x = nx; b.y = ny; b.z = nz;
 				pose.fill(0); pose[0] = 0.15 + 0.85 * sin(t * 17);
@@ -196,7 +209,7 @@ export function makeAnimals(random: () => number, into: THREE.Object3D | null, s
 			}
 			// Vịt mẹ dẫn ba con vòng quanh ao
 			for (let i = 0; i < 4; i++) {
-				const a = clock * 0.085 - i * (i ? 0.13 : 0) - (i ? 0.06 : 0), wob = 0.42 + 0.05 * sin(a * 3), x = POND.x + cos(a) * POND.rx * wob, z = POND.z + sin(a) * POND.rz * wob, t = clock + i * 1.7;
+				const a = clock * 0.085 - i * 0.18 - (i ? 0.03 : 0), wob = 0.42 + 0.05 * sin(a * 3), x = POND.x + cos(a) * POND.rx * wob, z = POND.z + sin(a) * POND.rz * wob, t = clock + i * 1.7;
 				pose.fill(0); pose[2] = sin(t * 0.23 + i) > 0.86 ? 1.3 : 0.08 * sin(t * 2.4);
 				o.position.set(x, G + 0.012 + 0.012 * sin(t * 1.9), z); o.rotation.set(0.03 * sin(t * 1.9), atan2(-sin(a) * POND.rx, cos(a) * POND.rz) + 0.08 * sin(t * 3), 0, "YXZ"); o.scale.setScalar(i ? 0.72 : 1.5); o.updateMatrix();
 				T.duck?.add(o.matrix, pose, i ? DUCKLING : DUCK, i ? DUCKLING : DUCK);

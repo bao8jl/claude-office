@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { DOOR } from "../sim/layout.ts";
 import { dice } from "./furniture-kit.ts";
-import { BEND, G, Kit, mix, POND, Softs, TURN, type Color } from "./outside-kit.ts";
+import { BEND, G, Kit, mix, PAVED, POND, Softs, TURN, type Color } from "./outside-kit.ts";
 import { BUS_STOP, METRO, parkedCar, scooter, signalAt } from "./outside-traffic.ts";
 import { ALLEY, BENCHES, BREAD, CAFE, PARKED, TEA, TEA_CART } from "./outside-walk.ts";
 import { C } from "./palette.ts";
@@ -182,7 +182,7 @@ export function buildFixed(k: Kit, soft: Softs, boards: Boards) {
 			const d = dice(seed + 500), left = to - u, set = shops[i], w = set?.w ?? (left < 6 ? left : 3.7 + d() * 1.4), near = u < 27 && u > -9, c = u + w / 2, ups = set?.ups ?? (d() < 0.3 ? 3 : 2);
 			north ? k.at(c, G, front) : k.at(front, G, c, Math.PI / 2);
 			house(k, boards, { ups, style: Math.floor(d() * 4), shop: d() < 0.6 ? "shop" : "gate", wall: WALLS[seed % WALLS.length], near, seed, ...set, w: w - 0.06 });
-			if (near) { const l: [number, number, number] = [c - w / 2 + 0.3, c + w / 2 - 0.3, G + F + U * ups + 0.5]; if (north) ROOFS.north.push(l); else ROOFS.west.unshift([l[1], l[0], l[2]]); }
+			if (near) { const l: [number, number, number] = [c - w / 2 + 0.65, c + w / 2 - 0.65, G + F + U * ups + 0.5]; if (north) ROOFS.north.push(l); else ROOFS.west.unshift([l[1], l[0], l[2]]); }
 			u += w;
 		}
 	};
@@ -224,9 +224,9 @@ export function buildFixed(k: Kit, soft: Softs, boards: Boards) {
 	k.glow = -0.9; k.box(136, 0.05, 0.03, mix(C.teal, C.sky, 0.4), 0, METRO.y + 0.1, 1.365); k.glow = 0;
 	soft.shade(20, METRO.z, 60, 1.7, 0.42, G + 0.035);
 
-	// Bậc thềm trước cửa ra vào
+	// Bậc thềm trước cửa ra vào; bậc trên thấp hơn phiến đá ngạch cửa (room.ts) 2 cm, bằng nhau thì hai mặt nhấp nháy
 	k.at(0, G, DOOR.z).tag("steps");
-	for (let i = 0; i < 3; i++) k.box(1.6 + i * 0.2, 0.74 - i * 0.24, 2.5 + i * 0.4, mix(C.paper, C.steel, 0.25 + i * 0.08), -0.32 - i * 0.01 - (1.6 + i * 0.2) / 2, 0, 0);
+	for (let i = 0; i < 3; i++) k.box(1.6 + i * 0.2, 0.72 - i * 0.24, 2.5 + i * 0.4, mix(C.paper, C.steel, 0.25 + i * 0.08), -0.32 - i * 0.01 - (1.6 + i * 0.2) / 2, 0, 0);
 	// Bó vỉa hai bên đường
 	const curb = mix(C.cream, C.steel, 0.45);
 	k.at(0, G, 0).tag("curb");
@@ -238,10 +238,11 @@ export function buildFixed(k: Kit, soft: Softs, boards: Boards) {
 	// Cây: bốn cây sát phòng cao để tán nhô sau tường
 	const T: [number, number, "phuong" | "banglang" | "bang", number][] = [
 		[-3.7, 1.6, "bang", 0.9], [-3.7, 12.6, "phuong", 0.95], [4.4, -3.7, "banglang", 0.92], [15.8, -3.7, "phuong", 0.92],
-		[-0.6, -10.8, "bang", 0.8], [27.5, -10.8, "banglang", 0.85], [33.5, -10.8, "phuong", 0.85], [45, -10.8, "bang", 0.8], [57, -10.8, "phuong", 0.8], [-10.8, 14.6, "banglang", 0.8], [-10.8, 28, "phuong", 0.7], [-10.8, 41, "bang", 0.8], [-10.8, 54, "banglang", 0.8],
+		[-0.6, -10.8, "bang", 0.62], [27.5, -10.8, "banglang", 0.62], [33.5, -10.8, "phuong", 0.62], [45, -10.8, "bang", 0.62], [57, -10.8, "phuong", 0.62], [-10.8, 14.6, "banglang", 0.62], [-10.8, 28, "phuong", 0.62], [-10.8, 41, "bang", 0.62], [-10.8, 54, "banglang", 0.62],
 		[45.5, 11.5, "banglang", 1.05], [47, -0.2, "phuong", 1], [33, 25, "bang", 1], [42, 34, "phuong", 1.1], [55, 24, "bang", 1.2], [31, 42, "banglang", 1], [50, 48, "phuong", 1.1],
 	];
-	T.forEach(([x, z, kind, s], i) => { tree(k, x, z, kind, s, i + 9, i < 4 ? 4.5 : 3.1); soft.shade(x, z, 2.4 * s, 2.4 * s, 0.42); });
+	// Cây sát lòng đường tán gọn (0,62) để nóc xe không quét vào, thân vẫn cao 2,5; cao hơn nữa thì chạm dây điện
+	T.forEach(([x, z, kind, s], i) => { tree(k, x, z, kind, s, i + 9, i < 4 ? 4.5 : x === -10.8 || z === -10.8 ? 2.5 / s : 3.1, i < 4); soft.shade(x, z, 2.4 * s, 2.4 * s, 0.42); });
 	// Đèn đường LED
 	const lamps: [number, number, number][] = [[-10.55, 60, Math.PI / 2], [-10.55, 47, Math.PI / 2], [-10.55, 35, Math.PI / 2], [-10.55, 22, Math.PI / 2], [-10.55, 11.6, Math.PI / 2], [-10.55, 0.4, Math.PI / 2], [-8.45, -8.45, Math.PI / 4], [2.4, -10.55, 0], [10.6, -10.55, 0], [24.4, -10.55, 0], [38, -10.55, 0], [50, -10.55, 0], [62, -10.55, 0]];
 	for (const [x, z, ry] of lamps) lamp(k, soft, x, z, ry);
@@ -286,11 +287,11 @@ export function buildFixed(k: Kit, soft: Softs, boards: Boards) {
 	soft.shade(BREAD.x, BREAD.z, 1.3, 0.8, 0.45).pool(BREAD.x, BREAD.z + 0.9, 2.8, WARM, 0.5);
 
 	// Bãi sạc xe điện: hai ô, một xe đang cắm
-	k.at(33.4, G, 0.4).tag("lot").box(6.2, 0.05, 4.3, mix(C.steel, C.ink, 0.35), 0, 0, -0.15);
-	for (const x of [-3, 0, 3]) k.box(0.1, 0.012, 4, WHITE, x, 0.05, -0.1);
-	for (const x of [-1.5, 1.5]) { k.at(33.4 + x, G, -1.5).tag(`charger${x}`).box(0.34, 1.3, 0.24, WHITE, 0, 0.05, 0).box(0.36, 0.12, 0.26, C.good, 0, 1.35, 0); k.glow = -1.5; k.box(0.2, 0.3, 0.02, mix(C.good, C.white, 0.3), 0, 0.9, 0.13); k.glow = 0; }
+	k.at(33.4, G, 0.4).tag("lot").box(6.2, PAVED, 4.3, mix(C.steel, C.ink, 0.35), 0, 0, -0.15);
+	for (const x of [-3, 0, 3]) k.box(0.1, 0.006, 4, WHITE, x, PAVED, -0.1);
+	for (const x of [-1.5, 1.5]) { k.at(33.4 + x, G, -1.5).tag(`charger${x}`).box(0.34, 1.33, 0.24, WHITE, 0, PAVED, 0).box(0.36, 0.12, 0.26, C.good, 0, 1.35, 0); k.glow = -1.5; k.box(0.2, 0.3, 0.02, mix(C.good, C.white, 0.3), 0, 0.9, 0.13); k.glow = 0; }
 	k.at(33.4, G, -1.75).tag("lotsign").box(0.07, 2.4, 0.07, IRON, 0, 0, 0).box(2.1, 0.42, 0.1, C.leafDark, 0, 2.3, 0); boards.add(k, 10, 0, 2.51, 0.056, 2, 0.33);
-	k.at(31.9, G + 0.05, 0.7).tag("ev1"); k.dyes = [mix(C.teal, C.cream, 0.25), C.white]; parkedCar(k); k.at(34.9, G + 0.05, 0.7, Math.PI).tag("ev2"); k.dyes = [mix(C.white, C.cream, 0.3), C.white]; parkedCar(k);
+	k.at(31.9, G + PAVED, 0.7).tag("ev1"); k.dyes = [mix(C.teal, C.cream, 0.25), C.white]; parkedCar(k); k.at(34.9, G + PAVED, 0.7, Math.PI).tag("ev2"); k.dyes = [mix(C.white, C.cream, 0.3), C.white]; parkedCar(k);
 	soft.shade(31.9, 0.7, 1.3, 2.4, 0.5).shade(34.9, 0.7, 1.3, 2.4, 0.5).pool(33.4, -0.8, 3, "#c9ffe0", 0.35);
 
 	// Ao nhỏ trong công viên: đá quanh bờ, lá súng, đèn nổi ban đêm
@@ -306,8 +307,8 @@ export function buildFixed(k: Kit, soft: Softs, boards: Boards) {
 	for (const b of BENCHES) if (!b.front) { k.at(b.x, G, b.z).tag("bench"); bench(k); soft.shade(b.x, b.z, 1.2, 0.6); }
 
 	// Công viên phía đông: lối đá, bụi thấp, đèn cỏ
-	for (let i = 1; i < 5; i++) k.at(25.7 + i * 0.86, G, 12.05 + i * 0.52, -0.54).tag(`slab${i}`).box(0.6, 0.04, 0.9, CONCRETE, 0, 0, 0);
-	k.at(53, G, 15.7).tag("path").box(43, 0.04, 1.5, CONCRETE, 0, 0, 0);
+	for (let i = 1; i < 5; i++) k.at(25.7 + i * 0.86, G, 12.05 + i * 0.52, -0.54).tag(`slab${i}`).box(0.6, PAVED, 0.9, CONCRETE, 0, 0, 0);
+	k.at(53, G, 15.7).tag("path").box(43, PAVED, 1.5, CONCRETE, 0, 0, 0);
 	const bushes: [number, number, number, Color?][] = [[28.2, 3.4, 0.5, C.rose], [28, 10.8, 0.45], [42.8, 5, 0.6], [43.4, 9.4, 0.5, C.mustard], [28.6, 16.8, 0.5, C.coral], [38.5, 18, 0.6], [46, 20, 0.7, C.rose], [30, 21, 0.45], [36, 30, 0.7, C.mustard], [29.5, 34, 0.5], [44, 27, 0.7], [52, 12, 0.7], [57, 3, 0.8], [38, 40, 0.7]];
 	for (const [x, z, s, f] of bushes) { k.at(x, G, z).tag(`bush${x},${z}`); bush(k, r, 0, 0, 0, s, C.leaf, f); soft.shade(x, z, s * 2, s * 1.7, 0.4); }
 	for (const [x, z] of [[26.6, 14.2], [31, 17.2], [39.6, 17.4]]) { k.at(x, G, z).tag(`glim${x}`).cyl(0.05, 0.05, 0.5, IRON, 0, 0, 0, 6); k.glow = 1.6; k.cyl(0.07, 0.07, 0.12, LED, 0, 0.5, 0, 6); k.glow = 0; soft.pool(x, z, 1.8, LED, 0.4); }
@@ -346,7 +347,7 @@ export function buildFront(k: Kit, soft: Softs) {
 	for (let i = 0; i < 4; i++) k.box(0.5, 0.05, 0.08, C.steel, 0, 0.2 + i * 0.23, -1.38);
 	soft.shade(20.6, 8.4, 1.3, 1.8, 0.4).shade(17.6, 5, 1.1, 0.8, 0.3);
 	for (const [x, z, f] of [[15.3, 4.3, C.rose], [22.8, 4.6, C.coral], [9.8, 12.4, C.rose], [6.6, 10.8, undefined], [2.4, 12, C.mustard], [21.5, 16.5, C.rose], [13, 17, undefined], [6, 20, C.coral]] as const) { at(`bush${x}`, x, z); bush(k, r, 0, 0, 0, 0.36 + r() * 0.18, C.leaf, f); soft.shade(x, z, 0.9, 0.75, 0.4); }
-	for (let i = 1; i < 5; i++) { at(`slab${i}`, 9.25, 2.9 + i * 0.95).box(0.9, 0.04, 0.55, CONCRETE, 0, 0, 0, i % 2 ? 0.06 : -0.05); }
+	for (let i = 1; i < 5; i++) { at(`slab${i}`, 9.25, 2.9 + i * 0.95).box(0.9, PAVED, 0.55, CONCRETE, 0, 0, 0, i % 2 ? 0.06 : -0.05); }
 	for (const [x, z] of [[8.2, 5.2], [15.6, 6.6], [18.4, 11.6]]) { at(`glim${x}`, x, z).cyl(0.05, 0.05, 0.5, IRON, 0, 0, 0, 6); k.glow = 1.6; k.cyl(0.07, 0.07, 0.12, LED, 0, 0.5, 0, 6); k.glow = 0; soft.pool(x, z, 2, LED, 0.42); }
 	for (const [x, z, kind, s] of [[2, 17, "banglang", 1], [16.5, 23, "phuong", 1.05], [7, 32, "bang", 1.1]] as const) { tree(k, x, z, kind, s, x + 60, 3.1, true); soft.shade(x, z, 2.4 * s, 2.4 * s, 0.42); }
 }

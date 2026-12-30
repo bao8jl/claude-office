@@ -1,8 +1,11 @@
-// Xem riêng giao diện: ?people=5&demo&mini&toast&dung&select=0|wait|delegate|intern|long&loi&khoa (dung: dữ liệu đứng yên, loi: gửi luôn lỗi, khoa: phiên không mở trong RSCode)
+// Xem riêng giao diện: ?people=5&tts=8 (người đầu có 8 thực tập sinh, vài người khác có ít hơn)&demo&mini&toast&dung&select=0|wait|delegate|intern|long&loi&loichat&khoa (dung: dữ liệu đứng yên, loi: gửi luôn lỗi, loichat: không nạp được trò chuyện đầy đủ, khoa: phiên chỉ xem được)
 import type { PartOfDay, Person } from "../src/contract.ts";
 import type { Office, Worker } from "../src/types.ts";
 import { makeDemo } from "../src/demo.ts";
+import { tame } from "../src/shell.ts";
 import { makeUi } from "../src/ui.ts";
+
+tame(true);
 
 const NAMES = ["An", "Bình Minh", "Cúc", "Dũng", "Hạnh", "Khôi", "Lan Anh", "Mận", "Ngọc", "Phúc", "Quỳnh Như", "Sơn", "Thảo", "Vinh"];
 const LONG = `## Đã sửa xong\n\nLỗi nằm ở **hàm \`tinhTien\`**: nó cộng hai lần. Xem [tài liệu](https://example.com/rat/dai) nếu cần.\n<img src=x onerror=alert(1)> phải hiện thành chữ.\n\n### Việc đã làm\n\n1. Sửa cách cộng tiền trong \`gio-hang.ts\`\n2. Thêm *kiểm tra* cho đơn trống\n   - đơn có một món\n   - đơn có mã giảm giá rất dài để xem chữ xuống dòng ra sao\n\n\`\`\`ts\nexport function tinhTien(mon: Mon[]) {\n\treturn mon.reduce((t, m) => t + m.gia * m.soLuong, 0);\n}\n\`\`\`\n\n| Việc | Kết quả |\n| --- | --- |\n| Kiểm tra | 12 trên 12 |\n\n> Còn một chỗ chưa thử.\n\n` + "Đoạn này dài để xem bảng cuộn thế nào khi câu trả lời nhiều chữ. ".repeat(12);
@@ -28,10 +31,10 @@ const ui = makeUi({
 	async openFolder(id) { console.log("mở thư mục", id); },
 	async project(id) { return demo.project(id); },
 	select(id) { selected = id; act("chọn")(id); },
-	chat: (id, o) => demo.chat(id, o),
+	chat: (id, o) => q.has("loichat") ? Promise.reject("Nhật ký đang bị khoá") : demo.chat(id, o),
 	async attach(name) { return `C:\\gui\\${name}`; },
-	async models(id) { return demo.models(id); },
-	async setModel(id, model) { demo.setModel(id, model); },
+	async models(id) { await new Promise(r => setTimeout(r, 400)); if (q.has("loi")) throw "RSCode đang có hộp thoại mở"; return demo.models(id); },
+	async setModel(id, model) { await new Promise(r => setTimeout(r, 700)); demo.setModel(id, model); show(); },
 	partOfDay(p) { partOfDay = p; act("buổi")(p); },
 	async fullscreen(on) { full = on; act("toàn màn hình")(on); },
 	mini(on) { mini = on; act("cửa sổ nhỏ")(on); },
@@ -44,8 +47,11 @@ function show() {
 	if (still) { ui.show(still, people, { selected, demo: shown, mini, volume, music, partOfDay, fullscreen: full }); return still.workers; }
 	const workers: Worker[] = demo.tick(Date.now());
 	for (const w of workers) if (!people.has(w.id)) people.set(w.id, { name: NAMES[people.size % NAMES.length], seed: people.size });
+	if (q.has("tts")) workers.forEach((w, n) => {
+		w.interns = Array.from({ length: [+q.get("tts")!, 0, 2, 0, 1][n % 5] }, (_, k) => ({ id: `t${n}-${k}`, kind: "Explore", job: ["Tìm chỗ tính tiền trong giỏ hàng", "Đọc hết phần đăng nhập rồi tóm tắt lại cho gọn"][k % 2], action: (["read", "command", "write", "error", "think"] as const)[k % 5], sentence: "Đang đọc gio-hang.ts", since: Date.now() - 200_000, tokens: 18_000 }));
+	});
 	for (const i of workers.flatMap(w => w.interns)) if (!people.has(i.id)) people.set(i.id, { name: NAMES[people.size % NAMES.length], seed: people.size });
-	if (q.has("khoa")) for (const w of workers) w.rscode = false;
+	if (q.has("khoa")) for (const w of workers) Object.assign(w, { app: "other", locked: "Phiên này chạy ở nơi em chưa nhận ra nên chỉ xem được" });
 	if (select === "long" && workers[0]) Object.assign(workers[0], { reply: LONG, chat: [...workers[0].chat, { at: 1, boss: false, text: LONG }] });
 	const office: Office = { workers, stats: { done: demo.journal.length, workMs: 0, atLeast: false, best: "", bestMs: 0 }, visible: true, journal: [...demo.journal] };
 	if (q.has("dung")) still = office;

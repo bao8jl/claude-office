@@ -5,6 +5,7 @@ import { want, type Habit } from "./outside-day.ts";
 import { blob, cycle, ELBOW, HAND, HIP, KINDS, P, SHOULDER, stride, tube, type Kind, type KindName } from "./outside-people.ts";
 import { BUS_STOP, reach, type Signal } from "./outside-traffic.ts";
 import { C } from "./palette.ts";
+import { LANE, type Passer } from "../sim/street.ts";
 import { Spring, Swivel } from "./spring.ts";
 
 /** Hai con hẻm giữa dãy nhà, xe bánh mì, bàn trà đá (z tính từ mép nam phòng), quán cà phê, chỗ tập, em thả diều. */
@@ -12,7 +13,7 @@ export const ALLEY = { north: 5.6, west: 17.6 }, BREAD = { x: 27.4, z: -1.6 }, T
 export const CAFE = { x: 7, w: 5.6, z: -13 }, LAWN = { x: 12.6, z: 8 }, KID = { x: 30.7, z: 13.4 }, BENCHES = [{ x: 12.4, z: 3.1, front: true }, { x: 34.2, z: 14, front: false }];
 /** Xe của tài xế công nghệ dựng sát lề. */
 export const PARKED = [{ x: 9.4, z: -3.4, yaw: -Math.PI / 2 }, { x: -10.8, z: 3.4, yaw: 0 }];
-const FAR = BEND - TURN - 4.65, NEAR = -2.3, SIDE = -2.95, YARD = 24.7;
+const FAR = BEND - TURN - 4.65, NEAR = LANE.north, SIDE = LANE.west, YARD = LANE.east;
 
 interface Node { x: number; z: number; front?: boolean }
 const NODES: Record<string, Node> = {
@@ -77,6 +78,8 @@ const LOAF = reach(0.36 - 0.7, 0.4, 0.28, 0.25, -1);
 export function makeWalkers(random: () => number, into: THREE.Object3D | null, shades: Shades | null, dots: Troupe | null, signals: Signal[], bus: { stopped: boolean; came: number }) {
 	const list: Walker[] = [], o = new THREE.Object3D(), pick = <T>(l: T[]) => l[Math.floor(random() * l.length)], hand = new THREE.Vector3(), troupes = new Map<KindName, Troupe>(), idle = new Float32Array(12), dogPose = new Float32Array(12);
 	const spots = SPOTS.map(s => ({ ...s }));
+	/** Người của văn phòng đang đi ngoài phố, để người dưng cũng né họ. */
+	let ours: readonly Passer[] = [];
 	let dogs: Troupe | null = null, leash: Troupe | null = null, turn = 0, depth = 14, clock = 0, seen = 0, wait = 0;
 	if (into) {
 		for (const name of Object.keys(KINDS) as KindName[]) { const k = new Kit(true); KINDS[name].build(k); troupes.set(name, new Troupe(k, KINDS[name].cap, into)); }
@@ -188,13 +191,13 @@ export function makeWalkers(random: () => number, into: THREE.Object3D | null, s
 		if (w.spot && w.i >= last - 14) { rest = ahead; for (let i = w.i + 1; i < last; i++) rest += len(p, i); goal = Math.min(goal, 0.25 + Math.sqrt(2 * rest)); }
 		// Đèn chưa cho sang thì đứng lại ở mép, ngó hai bên
 		let curb = false;
-		for (let i = w.i + 1; i <= last && ahead < 1.2; ahead += len(p, i), i++) if (p.flag[i] > 0) {
+		for (let i = w.i + 1; i <= last && ahead < (w.dog ? 2 : 1.2); ahead += len(p, i), i++) if (p.flag[i] > 0) {
 			const light = signals[p.flag[i] - 1];
 			light.want = true;
 			if (!light.walk) {
 				// Mỗi người nhận một chỗ đứng: bốn người ngang nhau, đông hơn thì hàng sau
 				if (w.slot < 0) { w.queue = p.flag[i] * p.x[i] + p.z[i]; w.slot = 0; while (list.some(q => q !== w && q.queue === w.queue && q.slot === w.slot)) w.slot++; }
-				goal = Math.min(goal, Math.sqrt(3 * Math.max(0, ahead - 0.25 - (w.slot >> 2) * 0.75))); curb = goal < 0.3;
+				goal = Math.min(goal, Math.sqrt(3 * Math.max(0, ahead - (w.dog ? 1.15 : 0.25) - (w.slot >> 2) * 0.75))); curb = goal < 0.3;
 			}
 			break;
 		}
@@ -206,20 +209,25 @@ export function makeWalkers(random: () => number, into: THREE.Object3D | null, s
 		// Tránh nhau: cùng chiều thì đi chậm theo sau, ngược chiều thì nép sang phải
 		const yaw = heading(w), fx = Math.sin(yaw), fz = Math.cos(yaw), wide = w.name === "mother" || w.dog ? 1.7 : 1;
 		let side = w.slot >= 0 ? SLOTS[w.slot & 3] : rest < 6 || w.gone < 6 ? 0 : 0.34, push = 0;
-		for (const q of list) {
-			if (q === w) continue;
+		const dodge = (q: Passer) => {
 			const dx = q.x - w.x, dz = q.z - w.z;
-			if (Math.abs(dx) > 2.4 || Math.abs(dz) > 2.4) continue;
+			if (q === w || Math.abs(dx) > 2.4 || Math.abs(dz) > 2.4) return;
 			const go = dx * fx + dz * fz, across = dz * fx - dx * fz, off = Math.abs(across), near = Math.hypot(dx, dz);
-			if (near < 0.55) push += (across > 0.02 || (across > -0.02 && w.seed > q.seed) ? -1 : 1) * (0.55 - near);
-			if (w.slot >= 0 && w.cross < 0) continue;
-			if (go < 0.05 || go > 2.4 || off > 0.6) continue;
+			if (near < 0.62) push += (across > 0.02 || (across > -0.02 && w.seed > q.seed) ? -1 : 1) * (0.62 - near);
+			if (w.slot >= 0 && w.cross < 0) return;
+			if (go < 0.05 || go > 2.4 || off > 0.6) return;
 			const same = q.mode === "walk" ? fx * Math.sin(q.yaw.x) + fz * Math.cos(q.yaw.x) : 0;
 			if (same > 0.3 && q.v > 0.15) { if (go < wide + 0.5) goal = Math.min(goal, q.v * (go < wide ? 0.6 : 1)); if (w.top > q.top * 1.25) side = -0.45; }
 			// Người đứng yên chắn trước: chờ một nhịp rồi vòng qua
 			else if (q.v <= 0.15) { if (go < wide * 0.75 && off < 0.42) goal = Math.min(goal, 0.35); side = q.side.x > 0 || q.mode === "act" ? -0.5 : 0.46; }
 			else { side = Math.max(side, 0.46); if (go < 0.55 && off < 0.4) goal = Math.min(goal, 0.4); }
+		};
+		for (const q of list) {
+			dodge(q);
+			// Chó của người khác đi trước chủ gần một mét, phải né riêng
+			if (q.dog && q !== w) { const dx = q.dog.x.x - w.x, dz = q.dog.z.x - w.z, near = Math.hypot(dx, dz); if (near < 0.55) push += (dz * fx - dx * fz > 0 ? -1 : 1) * (0.55 - near); }
 		}
+		for (const q of ours) dodge(q);
 		w.v += clamp(goal - w.v, -4.5 * dt, 2.4 * dt);
 		w.d += w.v * dt; w.gone += w.v * dt;
 		while (w.d >= len(p, w.i)) {
@@ -229,7 +237,7 @@ export function makeWalkers(random: () => number, into: THREE.Object3D | null, s
 			if (f > 0) w.cross = f - 1; else if (f < 0) { w.cross = -1; w.slot = -1; }
 		}
 		if (w.cross >= 0) signals[w.cross].on++;
-		w.side.to(side, 3.2, 1, dt); w.side.x = clamp(w.side.x + push * 5 * dt, w.slot < 0 ? -0.55 : -1, w.slot < 0 ? 0.55 : 1); locate(w);
+		w.side.to(side, 3.2, 1, dt); w.side.x = clamp(w.side.x + push * 14 * dt, w.slot < 0 ? -0.55 : -1, w.slot < 0 ? 0.55 : 1); locate(w);
 		const still = w.v < 0.12 && w.pause > 0;
 		w.yaw.to(still ? w.face : heading(w), still ? 4 : 7, 1, dt);
 		w.look.to(curb ? Math.sin(w.age * 1.3) * 0.75 : still ? Math.sin(w.age * 0.9 + w.seed) * 0.45 : 0, 6, 1, dt);
@@ -327,8 +335,8 @@ export function makeWalkers(random: () => number, into: THREE.Object3D | null, s
 	}
 	function walkDog(w: Walker, dt: number) {
 		const d = w.dog!, yaw = w.yaw.x, ox = d.x.x, oz = d.z.x, stop = w.v < 0.15;
-		// Chó đi trước một dây, dừng thì đánh hơi quanh chân chủ
-		const lead = stop ? 0.95 + 0.25 * Math.sin(w.age * 0.8) : 1.05, out = stop ? 0.5 * Math.sin(w.age * 0.55 + w.seed) : 0.12;
+		// Chó đi trước một dây, dừng thì đánh hơi quanh chân chủ; lò xo luôn trễ 2v/3,4 nên cộng bù, không thì chủ giẫm lên chó
+		const lead = (stop ? 0.95 + 0.25 * Math.sin(w.age * 0.8) : 1.05) + w.v * (2 / 3.4), out = stop ? 0.5 * Math.sin(w.age * 0.55 + w.seed) : 0.12;
 		d.x.to(w.x + Math.sin(yaw) * lead + Math.cos(yaw) * out, 3.4, 1, dt); d.z.to(w.z + Math.cos(yaw) * lead - Math.sin(yaw) * out, 3.4, 1, dt);
 		const vx = d.x.x - ox, vz = d.z.x - oz, step = Math.hypot(vx, vz), v = dt ? step / dt : 0;
 		if (v > 0.12) d.yaw.to(Math.atan2(vx, vz), 8, 1, dt);
@@ -344,6 +352,7 @@ export function makeWalkers(random: () => number, into: THREE.Object3D | null, s
 	}
 	return {
 		list, spots,
+		meet(people: readonly Passer[]) { ours = people; },
 		/** Em bé đã đứng yên ở chỗ thả diều. */
 		get flying() { const w = spots.find(s => s.act === "kite")?.by; return !!w && w.mode === "act" && w.left > 0.5 && w.sit.x > 0.9; },
 		/** Phòng dài ra: chỗ nào thuộc sân trước thì dời theo. */
@@ -393,6 +402,7 @@ export function makeWalkers(random: () => number, into: THREE.Object3D | null, s
 				if (w.dog) walkDog(w, dt);
 				if (into) draw(w, y);
 			}
+			if (shades) for (const q of ours) shades.add(q.x, q.z, 0.4, 0.4, 0);
 			for (const t of troupes.values()) t.flush();
 			dogs?.flush(); leash?.flush();
 		},

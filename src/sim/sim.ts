@@ -3,6 +3,7 @@ import type { Action, Worker } from "../types.ts";
 import { hash } from "../scene/palette.ts";
 import { CAT_BED, DOOR, makeLayout, Seating, type Layout, type Sling, type Spot, type SpotKind } from "./layout.ts";
 import { Nav, type P } from "./nav.ts";
+import { Street, type Trip } from "./street.ts";
 
 export type Pose =
 	| "walk" | "stand" | "rest" | "think" | "flip" | "shelf" | "type" | "watch" | "globe" | "phone" | "raise" | "panic" | "stretch"
@@ -34,6 +35,10 @@ export interface Actor {
 	/** Đang trên võng: hình tấm vải lúc này, để thân nằm khớp. */
 	sling: Sling | null;
 	stuck: number; tries: number; ghost: number; best: number; moved: number; slide: number; edge: P; born: number;
+	/** Đang ở ngoài phố: đi làm hay đi về. Khi ấy không thuộc về phòng nữa. */
+	trip: Trip | null;
+	/** Ô bàn vừa trả lúc ra cửa, để gọi lại thì về đúng chỗ. */
+	cell: number | undefined;
 }
 /** Con vật chơi được với nhân viên. Mèo do sim tự ghi; chó, rùa do phần khách ghi `x, z, ready, cue, aim`, còn lại sim ghi. */
 export interface Pet {
@@ -58,10 +63,14 @@ export interface Cat extends Pet {
 export type SimEvent = { kind: "wait" | "done" | "error" | "brew" | "door" | "purr"; id: string };
 
 export const HOLD = 2, GREET = 2.2, SPEED = 2.1, NAP_AFTER = 480, MAX_INTERNS = 12;
+/** Đi làm thì rảo bước cho sếp khỏi chờ, ra về thì thong thả. */
+const HURRY = 3.3, STROLL = 2.2;
 /** Ghế bàn quay ra đón người từ bên phải; người xoay cùng ghế khi ngồi vào và khi đứng lên. */
 export const CHAIR_SIDE = 1.15;
+/** Thực tập sinh bằng 80% nhân viên, cả người cùng một tỷ lệ. */
+export const SMALL = 0.8;
 /** Ghế bàn của thực tập sinh: nâng cao và kéo sát bàn để tay với tới bàn phím. */
-export const KID = { up: 0.08, near: 0.1 };
+export const KID = { up: 0.05, near: 0.06 };
 const FINISH = 3.6;
 /** Hướng từ phòng nhìn về camera (xem view.ts). */
 const CAMERA = Math.PI / 4;
@@ -93,7 +102,7 @@ const GAMES: Record<Pet["kind"], NonNullable<Pet["game"]>[]> = { cat: ["pet", "p
 /** Một người đứng yên chưa có việc; dùng cho nhân viên và cho cả khách. */
 export const newActor = (id: string, o: Partial<Actor> = {}): Actor => ({
 	id, role: "worker", parent: id, x: 0, z: 0, y: 0, yaw: 0, pose: "stand", mode: "at", shown: "idle", shownAt: 0, next: "idle", spot: null, path: [], leaving: false, gone: false, carry: false,
-	greet: 0, drink: null, watch: null, watchAt: 0, idleAt: 0, plan: null, fun: "", pet: null, sling: null, stuck: 0, tries: 0, ghost: 0, best: Infinity, moved: 0, slide: 0, edge: { x: 0, z: 0 }, born: 0, ...o,
+	greet: 0, drink: null, watch: null, watchAt: 0, idleAt: 0, plan: null, fun: "", pet: null, sling: null, stuck: 0, tries: 0, ghost: 0, best: Infinity, moved: 0, slide: 0, edge: { x: 0, z: 0 }, born: 0, trip: null, cell: undefined, ...o,
 });
 
 export class Sim {
@@ -101,12 +110,13 @@ export class Sim {
 	seats = new Seating();
 	layout: Layout = makeLayout(1);
 	nav = new Nav(this.layout);
+	street = new Street();
 	actors = new Map<string, Actor>();
 	cat = newCat();
 	pets = new Map<string, Pet>([["cat", this.cat]]);
 	events: SimEvent[] = [];
-	/** Khách và con vật đang có mặt: nhân viên không né họ, chỉ ngó theo. Phần khách tự điền. */
-	visitors: P[] = [];
+	/** Khách đang ở trong nhà: nhân viên né và ngó theo. Phần khách tự điền. */
+	visitors: Actor[] = [];
 	/** Tăng mỗi lần mặt bằng hay khu dự án đổi, để phần vẽ dựng lại phòng. */
 	version = 0;
 	/** Có khách đang ở sát cửa: phần khách ghi, phần phòng đọc để mở cửa. */
@@ -127,19 +137,48 @@ export class Sim {
 		if (this.layout.rows !== this.seats.rows) {
 			this.layout = makeLayout(this.seats.rows);
 			this.nav = new Nav(this.layout);
+			this.street.fit(this.layout.depth);
 			for (const a of this.actors.values()) if (a.spot) a.spot = this.layout.spots.get(a.spot.id) ?? null;
 		}
 		this.version++;
 	}
 
 	private spawn(id: string, role: Role, parent: string): Actor {
-		const waiting = [...this.actors.values()].filter(a => a.x < -0.3).length;
-		const a = newActor(id, { role, parent, x: -0.7 - (waiting % 3) * 0.55, z: DOOR.z + ((waiting % 2) - 0.5) * 0.4, yaw: Math.PI / 2, shownAt: this.t, idleAt: this.t, born: this.t });
+		const a = newActor(id, { role, parent, shownAt: this.t, idleAt: this.t, born: this.t });
 		this.actors.set(id, a);
-		this.events.push({ kind: "door", id });
-		// Người quen tới thì mèo ra cửa đón.
-		if (this.cat.fond[id] && !this.cat.petter && this.cat.goal !== "boss") { this.cat.pose = "sit"; this.send("friend", { x: 1.7, z: DOOR.z + 1.1 }); }
+		if (!this.first) { a.mode = a.pose = "walk"; a.trip = this.street.come(a, HURRY); }
 		return a;
+	}
+	/** Bước qua cửa ra phố: trả bàn trả ghế ngay, phòng khỏi chờ họ đi hết phố. */
+	private exit(a: Actor) {
+		this.vacate(a);
+		a.drink = a.watch = null;
+		a.trip = this.street.leave(a, STROLL, hash(a.id) % 3 > 0);
+	}
+	private vacate(a: Actor) {
+		const cell = this.seats.of(a.id);
+		if (cell === undefined) return;
+		a.cell = cell;
+		this.seats.leave(a.id);
+		this.version++;
+	}
+	/** Một nhịp ngoài phố. Đổi ý giữa đường thì quay đầu. */
+	private outside(a: Actor, t: Trip, dt: number) {
+		if (a.leaving !== t.out) { this.street.turn(t); t.top = t.out ? STROLL : HURRY; if (t.out) this.vacate(a); }
+		a.pose = "walk";
+		if (!this.street.walk(t, dt)) return;
+		this.street.end(t);
+		a.trip = null;
+		if (t.out) { a.gone = true; return; }
+		a.path = [];
+		this.events.push({ kind: "door", id: a.id });
+		// Người quen tới thì mèo ra cửa đón.
+		if (this.cat.fond[a.id] && !this.cat.petter && this.cat.goal !== "boss") { this.cat.pose = "sit"; this.send("friend", { x: 1.7, z: DOOR.z + 1.1 }); }
+	}
+	/** Có nhân viên nào đang ở trong phòng không; người ngoài phố không tính. */
+	get staffed(): boolean {
+		for (const a of this.actors.values()) if (!a.trip) return true;
+		return false;
 	}
 
 	private place(a: Actor, spot: Spot) {
@@ -174,11 +213,11 @@ export class Sim {
 	private staff(id: string, role: Role, parent: string, project: string, action: Action): Actor {
 		const old = this.actors.get(id);
 		if (this.seats.of(id) === undefined) {
-			this.seats.take(id, project);
+			this.seats.take(id, project, old?.cell);
 			this.relayout();
 		}
 		const a = old ?? this.spawn(id, role, parent);
-		if (a.leaving) a.leaving = a.carry = false;
+		a.leaving = false;
 		a.next = action;
 		if (!old && this.first) {
 			this.place(a, this.layout.spots.get(`desk${this.seats.of(id)}`)!);
@@ -196,7 +235,7 @@ export class Sim {
 	/** Tin của sếp vừa tới tay người này. */
 	hear(id: string) {
 		const a = this.actors.get(id);
-		if (a && !a.leaving) a.greet = GREET;
+		if (a && !a.leaving && !a.trip) a.greet = GREET;
 	}
 
 	private holder(id: string, but?: Actor): Actor | undefined {
@@ -204,6 +243,8 @@ export class Sim {
 	}
 	private freeSpot(kind: SpotKind, a: Actor, ok: (s: Spot) => boolean = () => true): Spot | null {
 		const list = [...this.layout.spots.values()].filter(s => s.kind === kind && ok(s) && !this.holder(s.id, a));
+		// Tra sách thì ra kệ gần nhất, không băng qua cả phòng.
+		if (kind === "shelf") return list.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0] ?? null;
 		return list.length ? list[Math.floor(this.rand() * list.length)] : null;
 	}
 
@@ -229,10 +270,16 @@ export class Sim {
 		if (half) return { spot: half.id, pose: kind, until };
 		const spot = this.freeSpot(kind, a, o => !this.holder(o.pair!, a));
 		const busy = (p: Plan | null) => p !== null && (p.spot.startsWith("pet:") || ["chat", "chess", "brew", "fill", "drink", "hammock", "lounge"].includes(p.pose));
-		const mates = this.list.filter(o => o !== a && o.role === "worker" && o.shown === "idle" && !o.leaving && !busy(o.plan) && this.t - o.idleAt < NAP_AFTER);
+		const mates = this.list.filter(o => o !== a && o.role === "worker" && o.shown === "idle" && !o.leaving && !o.trip && !busy(o.plan) && this.t - o.idleAt < NAP_AFTER);
 		if (!spot || !mates.length) return null;
 		mates[Math.floor(this.rand() * mates.length)].plan = { spot: spot.pair!, pose: kind, until };
 		return { spot: spot.id, pose: kind, until };
+	}
+	/** Ghế băng chỉ có một đầu vào: người trước ngồi trong, người sau ngồi ngoài và về trước, để không ai chen qua mặt ai. */
+	private bench(a: Actor): Plan | null {
+		const mate = this.holder("bench0", a), until = Math.min(this.stay(18), (mate?.plan?.until ?? Infinity) - 4);
+		if (this.holder("bench1", a) || this.visitors.some(g => g.spot?.kind === "bench") || (mate && (mate.mode !== "at" || until < this.t + 10))) return null;
+		return { spot: mate ? "bench1" : "bench0", pose: "bench", until };
 	}
 	/** Người rảnh tự chọn việc cho vui: mỗi thú vui một phần trọng số, không lặp lại món vừa chơi. */
 	private leisure(a: Actor, desk: Spot): Plan {
@@ -247,7 +294,7 @@ export class Sim {
 		const fun: [string, number, () => Plan | null][] = [
 			["drink", 3, () => this.thirst(a)], ["chat", 2, () => this.together(a, "chat", 14)], ["chess", 1.6, () => this.together(a, "chess", 45)],
 			["pet", 2, () => this.playWith(a)],
-			["feed", 1.3, pick("feed", "feed", 14)], ["bench", 1.2, pick("bench", "bench", 18)], ["hammock", 1.2, pick("hammock", this.rand() < 0.5 ? "hammock" : "lounge", 32)],
+			["feed", 1.3, pick("feed", "feed", 14)], ["bench", 1.2, () => this.bench(a)], ["hammock", 1.2, pick("hammock", this.rand() < 0.5 ? "hammock" : "lounge", 32)],
 			["sofa", 1.2, pick("sofa", "sofa", 18)], ["window", 0.8, pick("window", "gaze", 9)], ["desk", 0.8, () => ({ spot: desk.id, pose: "rest", until: this.stay(9) })],
 		];
 		while (fun.length) {
@@ -349,10 +396,13 @@ export class Sim {
 		return { id: `${name}:${best.x.toFixed(2)},${best.z.toFixed(2)}`, kind: "stand", x: best.x, z: best.z, yaw: Math.atan2(at.x - best.x, at.z - best.z) };
 	}
 
+	/** Người này có chắn lối đi không: ngồi ở bàn hay sofa thì đã có đồ đạc chắn, còn ghế đôn, ghế băng thì cái đầu chìa ra ngoài. */
+	private inWay(o: Actor) { return !o.trip && (o.y < 0.1 || o.mode === "rising" || o.spot?.kind === "chess" || o.spot?.kind === "bench"); }
 	private route(a: Actor, to: P, straight = true) {
 		const crowd: P[] = [];
-		for (const o of this.actors.values()) if (o !== a && o.mode !== "walk" && o.y < 0.1) crowd.push(o);
+		for (const o of this.actors.values()) if (o !== a && o.mode !== "walk" && this.inWay(o)) crowd.push(o);
 		for (const p of this.pets.values()) if (p.ready && p !== a.pet) crowd.push(p);
+		for (const g of this.visitors) if (g.mode !== "walk" && g.y < 0.1) crowd.push(g);
 		a.path = this.nav.path(a, to, crowd, straight) ?? [];
 		a.best = Infinity; a.stuck = 0;
 	}
@@ -360,7 +410,8 @@ export class Sim {
 	private go(a: Actor, spot: Spot | null) {
 		a.spot = spot;
 		a.mode = "walk";
-		this.route(a, spot ? spot.from ?? spot : { x: -1.3, z: DOOR.z });
+		// Ra cửa thì nép phải, chừa lối cho người đang vào.
+		this.route(a, spot ? spot.from ?? spot : { x: -1.3, z: DOOR.z - 0.3 });
 	}
 
 	private walk(a: Actor, dt: number) {
@@ -374,13 +425,14 @@ export class Sim {
 		let vx = dx / d, vz = dz / d;
 		const speed = SPEED * (a.role === "intern" ? 0.85 : 1) * Math.min(1, a.path.length > 1 ? 1 : 0.35 + d);
 		a.ghost -= dt;
-		if (a.ghost <= 0) for (const o of this.actors.values()) {
-			if (o === a || o.y > 0.1 || o.mode === "sitting" || o.gone) continue;
-			const ox = o.x - a.x, oz = o.z - a.z, od = Math.hypot(ox, oz);
-			if (od > 1.1 || od < 1e-4 || ox * vx + oz * vz < 0) continue;
-			// Ai cũng né sang phải nên hai người gặp nhau tự lách qua được.
-			const k = (1.1 - od) * 1.6;
-			vx += -vz * k - (ox / od) * k * 0.5; vz += dx / d * k - (oz / od) * k * 0.5;
+		if (a.ghost <= 0) for (const crowd of [this.list, this.visitors]) for (const o of crowd) {
+			if (o === a || !this.inWay(o)) continue;
+			// Đang cúi thì cái đầu chìa ra trước bàn chân.
+			const lean = o.mode === "at" && (o.pose === "pet" || o.pose === "serve") ? 0.35 : 0, ox = o.x + Math.sin(o.yaw) * lean - a.x, oz = o.z + Math.cos(o.yaw) * lean - a.z, od = Math.hypot(ox, oz);
+			if (od > 1.3 || od < 1e-4 || ox * vx + oz * vz < 0) continue;
+			// Ai cũng né sang phải nên hai người gặp nhau tự lách qua được; người đứng yên thì lách về phía không có họ.
+			const k = (1.3 - od) * 1.6, side = o.mode !== "walk" && ox * -dz + oz * dx > 0 ? -k : k;
+			vx += -vz * side - (ox / od) * k * 0.5; vz += dx / d * side - (oz / od) * k * 0.5;
 		}
 		const l = Math.hypot(vx, vz) || 1, s = Math.min(speed * dt, d);
 		let nx = a.x + (vx / l) * s, nz = a.z + (vz / l) * s;
@@ -391,11 +443,11 @@ export class Sim {
 		}
 		if (a.ghost <= 0) {
 			// Sát người khác thì lách sang phải, không lách được thì nhường.
-			const tight = (x: number, z: number) => this.list.some(o => {
-				if (o === a || o.y > 0.1 || o.gone) return false;
+			const near = (x: number, z: number) => (o: Actor) => {
+				if (o === a || o.y > 0.1 || o.trip) return false;
 				const was = Math.hypot(o.x - a.x, o.z - a.z), now = Math.hypot(o.x - x, o.z - z);
 				return now < (Math.min(a.x, o.x) < 0.6 ? 0.46 : 0.62) && now < was; // cửa ra vào hẹp nên đứng sát hơn được
-			});
+			}, tight = (x: number, z: number) => this.list.some(near(x, z)) || this.visitors.some(near(x, z));
 			if (tight(nx, nz)) {
 				const rx = a.x - (dz / d) * s, rz = a.z + (dx / d) * s, lx = a.x + (dz / d) * s, lz = a.z - (dx / d) * s;
 				if (this.nav.ok(rx, rz) && !tight(rx, rz)) { nx = rx; nz = rz; }
@@ -437,22 +489,16 @@ export class Sim {
 					a.shown = to; a.shownAt = this.t; a.plan = a.pet = null; a.greet = 0;
 				}
 			}
-			this.act(a, dt);
+			if (a.trip) this.outside(a, a.trip, dt); else this.act(a, dt);
 			if (this.t > a.watchAt) this.notice(a);
 		}
 		this.apart(list);
-		for (const a of list) if (a.gone) {
-			this.actors.delete(a.id);
-			if (this.seats.of(a.id) !== undefined) {
-				this.seats.leave(a.id);
-				this.version++;
-			}
-		}
+		for (const a of list) if (a.gone) this.actors.delete(a.id);
 		// Chỉ thu phòng khi không ai còn ở dãy sắp dỡ.
 		const used = Math.max(0, ...[...this.seats.cells.keys()].map(c => Math.floor(c / 5)));
 		if (used + 1 < this.seats.rows) {
 			const edge = makeLayout(used + 1).depth - 0.6;
-			if (list.every(a => a.gone || a.z < edge) && this.cat.z < edge) { this.seats.shrink(); this.relayout(); for (const a of this.actors.values()) if (a.mode === "walk") this.go(a, a.spot); this.cat.path = []; }
+			if (list.every(a => a.gone || a.trip || a.z < edge) && this.cat.z < edge) { this.seats.shrink(); this.relayout(); for (const a of this.actors.values()) if (a.mode === "walk" && !a.trip) this.go(a, a.spot); this.cat.path = []; }
 		}
 		this.tickSling(list, dt);
 		this.tickPets();
@@ -462,6 +508,7 @@ export class Sim {
 	/** Ngước nhìn: bạn đang nói chuyện thì nhìn suốt, còn lại thỉnh thoảng nhìn theo người đi ngang trước mặt. */
 	private notice(a: Actor) {
 		a.watchAt = this.t + 0.8 + this.rand() * 1.8;
+		if (a.trip) { a.watch = null; return; }
 		const mate = a.mode === "at" && a.spot?.pair ? this.holder(a.spot.pair, a) : undefined;
 		if (mate ?? a.pet) { a.watch = mate ?? a.pet; return; }
 		const had = a.watch;
@@ -472,7 +519,7 @@ export class Sim {
 			const dx = o.x - a.x, dz = o.z - a.z, d = Math.hypot(dx, dz);
 			if (d < near && d > 0.3 && (dx * Math.sin(a.yaw) + dz * Math.cos(a.yaw)) / d > -0.35) { near = d; a.watch = o; }
 		};
-		for (const o of this.list) if (o !== a && (o.mode === "walk" || o.greet > 0 || o.pose === "raise")) see(o);
+		for (const o of this.list) if (o !== a && !o.trip && (o.mode === "walk" || o.greet > 0 || o.pose === "raise")) see(o);
 		for (const o of this.visitors) see(o);
 		if (!a.watch && this.rand() < 0.25 && this.cat.pose === "walk") see(this.cat);
 	}
@@ -492,6 +539,8 @@ export class Sim {
 			return;
 		}
 		const want = this.want(a);
+		// Vừa dọn đồ ra về mà được gọi lại: ôm thùng về tới chỗ rồi mới cất.
+		if (a.carry && !a.leaving && a.mode !== "walk") a.carry = false;
 		// Cất ly: về tới bàn làm việc khác, hay đi đâu không uống nữa.
 		if (a.drink && (a.leaving || (a.mode === "at" && a.spot?.id === want.spot?.id && !SIPS.has(want.pose)))) a.drink = null;
 		if (a.leaving && a.role === "worker" && a.spot?.kind === "desk" && a.mode === "at") {
@@ -519,7 +568,7 @@ export class Sim {
 			a.pose = "walk";
 			if (a.path.length) { this.walk(a, dt); return; }
 			if (!a.spot) {
-				if (a.leaving) a.gone = true;
+				if (a.leaving) this.exit(a);
 				else { a.mode = "at"; a.pose = "stand"; }
 				return;
 			}
@@ -545,35 +594,38 @@ export class Sim {
 		a.yaw = turn(a.yaw, s.kind === "hammock" ? 0 : s.kind === "desk" ? CHAIR_SIDE * (1 - k) : s.yaw, 1 - Math.exp(-6 * dt));
 	}
 
-	/** Không ai chồng lên ai: đẩy nhẹ người đang đi ra khi quá sát. */
+	/** Không ai chồng lên ai, kể cả khách: đẩy nhẹ người đang đi ra khi quá sát. */
 	private apart(list: Actor[]) {
-		for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-			const a = list[i], b = list[j];
-			if (a.y > 0.1 || b.y > 0.1 || a.gone || b.gone) continue;
+		const n = list.length, all = n + this.visitors.length;
+		for (let i = 0; i < n; i++) for (let j = i + 1; j < all; j++) {
+			const a = list[i], b = j < n ? list[j] : this.visitors[j - n];
+			if (a.y > 0.1 || b.y > 0.1 || a.trip || b.trip) continue;
 			const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
-			const far = Math.min(a.x, b.x) < 0.6 ? 0.5 : 0.76;
+			const far = Math.min(a.x, b.x) < 0.6 ? 0.5 : 0.84;
 			if (d >= far) continue;
-			const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0, push = Math.min(0.03, (far - d) / 3);
+			const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0, push = Math.min(0.04, (far - d) / 3);
 			const move = (p: Actor, k: number) => { if (p.mode === "walk" && this.nav.ok(p.x + ux * k, p.z + uz * k)) { p.x += ux * k; p.z += uz * k; } };
 			move(a, -push * 1.2); move(b, push);
 		}
 	}
 
 	private heed = 0; private peek = 0;
-	private send(goal: Cat["goal"], to: P) { this.cat.goal = goal; this.cat.path = this.nav.path(this.cat, to) ?? []; }
+	/** Chó đang ở đâu thì mèo đi vòng và không ngồi sát. */
+	private dog(): P[] { const d = this.pets.get("dog"); return d ? [d] : []; }
+	private send(goal: Cat["goal"], to: P) { this.cat.goal = goal; this.cat.path = this.nav.path(this.cat, to, this.dog()) ?? []; }
 	/** Chỗ trống quanh `o` cho mèo ngồi, không chắn chỗ người ta cần đứng. */
 	private nook(o: P, near: number, far: number): P | null {
 		for (let i = 0; i < 20; i++) {
 			const g = this.rand() * Math.PI * 2, d = near + this.rand() * (far - near), x = o.x + Math.cos(g) * d, z = o.z + Math.sin(g) * d;
 			if (x < 0.8 || !this.nav.ok(x, z)) continue;
-			let clear = true;
+			let clear = this.dog().every(p => Math.hypot(p.x - x, p.z - z) > 1.2);
 			for (const s of this.layout.spots.values()) if (Math.hypot((s.from ?? s).x - x, (s.from ?? s).z - z) < 0.8) { clear = false; break; }
 			if (clear) return { x, z };
 		}
 		return null;
 	}
 	private tickCat(dt: number) {
-		const c = this.cat, empty = this.actors.size === 0, near = Math.hypot(c.x - CAT_BED.x, c.z - CAT_BED.z);
+		const c = this.cat, empty = !this.staffed, near = Math.hypot(c.x - CAT_BED.x, c.z - CAT_BED.z);
 		const face = (g: number, k: number) => { c.yaw = turn(c.yaw, g, 1 - Math.exp(-k * dt)); };
 		if (c.called > this.heed) { // sếp gọi: đang ngủ thì vươn vai, rồi chạy ra giữa phòng ngồi nhìn lên
 			this.heed = c.called; c.path = []; c.goal = "boss";
@@ -630,6 +682,7 @@ export class Sim {
 	get lively(): "full" | "calm" | "still" {
 		let calm = false;
 		for (const a of this.actors.values()) {
+			if (a.trip) { calm = true; continue; }
 			if (a.mode !== "at" || !CALM.has(a.pose)) return "full";
 			if (a.pose !== "sleep" && a.pose !== "nap") calm = true;
 		}

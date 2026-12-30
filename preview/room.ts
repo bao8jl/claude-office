@@ -24,7 +24,7 @@ if (outside) scene.add(outside.root);
 
 const PROJECTS = ["tiem-banh", "so-tay-tu-vung", "ban-do-quan-ca-phe", "Trò chơi ghép chữ", "một-dự-án-tên-dài-khủng-khiếp-lắm"], ACTIONS: Action[] = ["write", "command", "web", "read", "think", "error", "wait", "delegate", "idle"];
 const SHOW: Record<string, ScreenKind> = { write: "code", command: "terminal", web: "globe", read: "page", think: "dots", error: "error", wait: "alert", delegate: "talk", idle: "idle" };
-const workers: Worker[] = Array.from({ length: people }, (_, i) => ({ id: `w${i}`, pid: i, title: "", cwd: "", project: PROJECTS[Math.floor(i / 2) % PROJECTS.length], action: ACTIONS[i % 9], sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true, chat: [], files: [], tokens: 0, model: "" }));
+const workers: Worker[] = Array.from({ length: people }, (_, i) => ({ id: `w${i}`, pid: i, title: "", cwd: "", project: PROJECTS[Math.floor(i / 2) % PROJECTS.length], action: ACTIONS[i % 9], sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], app: "rscode", locked: "", chat: [], files: [], tokens: 0, model: "" }));
 sim.update(workers, Date.now());
 room.stats({ done: "12 việc", hours: "Hơn 6 giờ 42 phút", best: "Khoai" });
 

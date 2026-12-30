@@ -22,10 +22,12 @@ const MAKE = {
 	/** Bát hạt đặt dưới sàn, gốc ở đáy. */
 	bowl: () => new Body().cyl(0.105, 0.085, 0.055, C.teal, { y: 0.0275 }, 16).cyl(0.092, 0.092, 0.012, "#a5653a", { y: 0.052 }, 14).add(torus(0.1, 0.009), C.cream, { y: 0.055, rx: Math.PI / 2 }).ball(0.03, "#c98a4d", { x: 0.03, y: 0.05, sy: 0.7 }, undefined, 8).ball(0.026, "#8f5530", { x: -0.03, y: 0.052, z: 0.02, sy: 0.7 }, undefined, 8),
 	ball: () => new Body().ball(0.062, "#c9dc4a", {}, undefined, 16).add(torus(0.0605, 0.005), "#fffdf2", { rx: 0.5, ry: 0.4 }),
+	pen: () => new Body().cyl(0.012, 0.012, 0.2, C.bad, {}, 6).cyl(0.012, 0.002, 0.035, C.dark, { y: -0.117 }, 6),
+	sweat: () => new Body().ball(0.035, "#8fd3f4", {}, undefined, 7).cyl(0, 0.029, 0.06, "#8fd3f4", { y: 0.04 }, 7),
 	/** Nhúm thức ăn đang rơi. */
 	crumbs: () => { const b = new Body(); for (let i = 0; i < 9; i++) b.ball(0.014, i % 2 ? "#a5653a" : "#c98a4d", { x: Math.sin(i * 2.4) * 0.03 * Math.sqrt(i), y: (i % 3) * 0.045, z: Math.cos(i * 2.4) * 0.03 * Math.sqrt(i) }, undefined, 5); return b; },
 	coffee: () => new Body().cyl(0.066, 0.05, 0.17, "#fffaf2", {}, 14).cyl(0.0635, 0.056, 0.07, "#b98a5c", { y: -0.005 }, 14).cyl(0.071, 0.071, 0.018, "#4a3a36", { y: 0.09 }, 14).cyl(0.058, 0.064, 0.018, "#4a3a36", { y: 0.106 }, 14),
-	mug: () => new Body().cyl(0.066, 0.058, 0.13, C.cream, {}, 14).cyl(0.057, 0.057, 0.006, "#6b4030", { y: 0.064 }, 14).add(torus(0.062, 0.008), C.cream, { y: 0.066, rx: Math.PI / 2 }).cyl(0.0675, 0.064, 0.035, C.clay, { y: -0.01 }, 14).add(torus(0.036, 0.011), C.cream, { x: -0.075 }),
+	mug: () => new Body().cyl(0.066, 0.058, 0.13, C.cream, {}, 14).cyl(0.057, 0.057, 0.006, "#6b4030", { y: 0.064 }, 14).add(torus(0.062, 0.008), C.cream, { y: 0.066, rx: Math.PI / 2 }).cyl(0.0675, 0.064, 0.035, C.clay, { y: -0.01 }, 14).add(torus(0.036, 0.011), C.cream, { x: 0.075 }),
 	tea: () => new Body().cyl(0.056, 0.036, 0.075, "#f7fbf8", {}, 14).cyl(0.049, 0.049, 0.005, "#a9b05a", { y: 0.037 }, 12).add(torus(0.054, 0.005), C.teal, { y: 0.038, rx: Math.PI / 2 }).cyl(0.0515, 0.048, 0.014, C.teal, { y: 0.008 }, 14),
 	icetea: () => new Body().cyl(0.058, 0.047, 0.17, "#d08a35", { y: -0.01 }, 14).cyl(0.062, 0.059, 0.03, "#eaf4f3", { y: 0.085 }, 14).box(0.04, 0.04, 0.04, "#f3fbfc", { x: 0.018, y: 0.1, z: 0.012, rx: 0.4, rz: 0.5 }, 0).box(0.038, 0.038, 0.038, "#ffffff", { x: -0.02, y: 0.098, z: -0.012, rx: 0.8, ry: 0.4 }, 0).cyl(0.007, 0.007, 0.2, C.bad, { x: 0.012, y: 0.12, z: -0.028, rz: -0.18 }, 5).cyl(0.032, 0.032, 0.008, "#f4d94e", { x: 0.05, y: 0.105, rz: Math.PI / 2, ry: 0.5 }, 10),
 	/** Bình nước cá nhân. */

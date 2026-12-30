@@ -1,5 +1,6 @@
-// Nút nghe từng tiếng, bảng đo từng tệp sau khi trình duyệt giải nén, và `live()` chạy thử thật.
+// Nút nghe từng tiếng, bảng đo từng tệp sau khi trình duyệt giải nén, `mixdown()` dựng cả bản phối ngoại tuyến (không ra loa) và `live()` chạy thử thật.
 import type { SoundName } from "../src/contract.ts";
+import { dip, makeMixer } from "../src/mix.ts";
 import { GAPS, makeKeyboard, makeSound, PAD, takes } from "../src/sound.ts";
 
 const RATE = 48000, BEDS = ["morning", "day", "night"], db = (x: number) => (20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
@@ -16,13 +17,15 @@ $("volume").oninput = e => sound.setVolume(+(e.target as HTMLInputElement).value
 $("music").oninput = e => sound.setMusic(+(e.target as HTMLInputElement).value);
 setInterval(() => sound.typing(people, 1 / 30), 1000 / 30);
 
+/** Lọc trọng số K: tai người nghe to nhỏ ra sao. */
+const weigh = (o: BaseAudioContext, s: AudioNode) => s.connect(new IIRFilterNode(o, { feedforward: [1.53512485958697, -2.69169618940638, 1.19839281085285], feedback: [1, -1.69065929318241, 0.73248077421585] }))
+	.connect(new IIRFilterNode(o, { feedforward: [1, -2, 1], feedback: [1, -1.99004745483398, 0.99007225036621] }));
 /** Độ to có trọng số K (như LUFS): đoạn 0,1 giây to nhất và cả tệp. */
 async function measure(url: string, name: string) {
 	const raw = await (await fetch(url)).arrayBuffer(), size = raw.byteLength;
 	const b = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(raw), d = b.getChannelData(0);
 	const o = new OfflineAudioContext(1, b.length, RATE), s = new AudioBufferSourceNode(o, { buffer: b });
-	s.connect(new IIRFilterNode(o, { feedforward: [1.53512485958697, -2.69169618940638, 1.19839281085285], feedback: [1, -1.69065929318241, 0.73248077421585] }))
-		.connect(new IIRFilterNode(o, { feedforward: [1, -2, 1], feedback: [1, -1.99004745483398, 0.99007225036621] })).connect(o.destination);
+	weigh(o, s).connect(o.destination);
 	s.start();
 	const k = (await o.startRendering()).getChannelData(0), n = RATE / 10;
 	let sum = 0, most = 0, all = 0, peak = 0;
@@ -44,6 +47,27 @@ for (const n of [...Object.keys(GAPS), "key", ...BEDS, "music"]) for (const url 
 	button("files", r.file, () => new Audio(url).play());
 }
 $("table").innerHTML = "<tr><th>tệp<th>giây<th>KB<th>to nhất<th>cả tệp<th>đỉnh<th>mẫu đầu<th>mẫu cuối<th>mối nối</tr>" + rows.map(r => `<tr class="${r.peak > -3 || (!r.seam && Math.max(r.first, r.last) > 0.003) ? "bad" : ""}"><td>${r.file}<td>${r.sec}<td>${r.kb}<td>${r.loud}<td>${r.whole}<td>${r.peak}<td>${r.first.toFixed(4)}<td>${r.last.toFixed(4)}<td>${r.seam}</tr>`).join("");
+
+/** Bản phối 16 giây qua đúng đường tiếng của app: nhạc chạy suốt, chuông ở giây 6; `crowded` thì thêm tám bàn phím và mọi tiếng báo cùng lúc. */
+async function mixdown(volume: number, music: number, o: { bed?: string; crowded?: boolean; only?: "music" | "bell" } = {}) {
+	const c = new OfflineAudioContext(2, 16 * RATE, RATE), m = makeMixer(c, volume);
+	const from = async (name: string, to: AudioNode, at = 0, i = 0) => { const s = new AudioBufferSourceNode(c, { buffer: await c.decodeAudioData(await (await fetch(takes(name)[i])).arrayBuffer()) }); s.connect(to); s.start(at); return s.buffer!.duration; };
+	m.music.gain.value = music;
+	if (o.only !== "bell") await from("music", m.music);
+	if (o.bed) await from(o.bed, m.out);
+	const long = o.only === "music" ? (await c.decodeAudioData(await (await fetch(takes("bell")[0])).arrayBuffer())).duration : await from("bell", m.squeeze, 6);
+	dip(m.duck.gain, 6, Math.min(2.5, long));
+	if (o.crowded) {
+		for (const n of ["done", "error", "bark", "meow", "door"]) await from(n, m.squeeze, 6);
+		for (let t = 0; t < 15; t += 0.12) for (let k = 0; k < 3; k++) await from("key", m.squeeze, t + k * 0.03, Math.floor(Math.random() * 8));
+	}
+	const out = await c.startRendering(), w = new OfflineAudioContext(1, out.length, RATE), s = new AudioBufferSourceNode(w, { buffer: out });
+	weigh(w, s).connect(w.destination); s.start();
+	const k = (await w.startRendering()).getChannelData(0), loud = (a: number, b: number) => { let e = 0; for (let i = a * RATE; i < b * RATE; i++) e += k[i | 0] ** 2; return +(10 * Math.log10(e / ((b - a) * RATE) + 1e-12) - 0.691).toFixed(1); };
+	let peak = 0;
+	for (const ch of [0, 1]) for (const x of out.getChannelData(ch)) peak = Math.max(peak, Math.abs(x));
+	return { truoc: loud(2, 6), lucChuong: loud(6.2, 6.2 + Math.min(2, long - 0.2)), sau: loud(12, 16), dinh: +db(peak) };
+}
 
 /** Chạy thật với AudioContext thật: đếm số tiếng phát ra, đo mức ra loa, và xem loa có ngủ không. */
 async function live() {
@@ -76,7 +100,7 @@ async function live() {
 	s.ambience(21, true); await wait(0.2); s.setVolume(0); await wait(0.6);
 	out.tatHan = made[0].state;
 	s.setVolume(0.5); s.setMusic(0.5); await wait(3);
-	out.nhac = { dangPhat: tunes[0] && !tunes[0].paused, muc: tunes[0]?.volume, giay: tunes[0]?.currentTime };
+	out.nhac = { dangPhat: tunes[0] && !tunes[0].paused, giay: tunes[0]?.currentTime };
 	// Tua nhanh tới hết bản: máy chủ trong app không cho nhảy thẳng tới cuối tệp.
 	const first = tunes[0].src; tunes[0].playbackRate = 12; await wait(9);
 	out.sangBan = { doiBan: tunes[0].src !== first, dangPhat: !tunes[0].paused };
@@ -88,4 +112,4 @@ async function live() {
 	window.AudioContext = Real; window.Audio = RealAudio; AudioBufferSourceNode.prototype.start = begin; AudioNode.prototype.connect = link;
 	return out;
 }
-Object.assign(window, { rows, live, ready: true });
+Object.assign(window, { rows, live, mixdown, ready: true });

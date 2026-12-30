@@ -3,10 +3,10 @@ import * as THREE from "three";
 import type { RoomView } from "../contract.ts";
 import { CHESS, COLS, DESK_Z, deskPos, DOOR, ROW_D, rowWindow, W, WINDOWS, YARD, type Pane } from "../sim/layout.ts";
 import type { Sim } from "../sim/sim.ts";
-import { Bag, desk, FAN, fanBlades, fixed, FRIDGE, fridgeDoor, makeOut, planter, Quads, ROUND, sill, SQUARE, tone, WARM, type Out } from "./furniture.ts";
+import { Bag, desk, FAN, fanBlades, fixed, FRIDGE, fridgeDoor, makeOut, planter, Quads, ROUND, rowLibrary, sill, SQUARE, tone, WARM, type Out } from "./furniture.ts";
 import { garden, makeGarden } from "./garden.ts";
 import { HOUSE, LEAF, PAINT, release, trim, WIND } from "./geo.ts";
-import { makeMood } from "./light.ts";
+import { hourOf, makeMood } from "./light.ts";
 import { C, projectColor } from "./palette.ts";
 import { blobTexture, floorTexture, makeArt, makePlates, makeSlate, PAGE, paintDay, paintStats, STATS, tileTexture, weaveTexture, yardTexture } from "./art.ts";
 import { makeChairs } from "./chairs.ts";
@@ -256,6 +256,22 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 		return g;
 	})();
 	wallOf(1).visible = wallOf(2).visible = false;
+	/** Kệ sách của mỗi dãy: khung và sách. Sách xếp theo thứ tự trong mảng đỉnh nên chỉ cần vẽ dài dần ra. `grow` 0..1 lúc kệ đang mọc. */
+	interface Library { g: THREE.Group; books: THREE.Mesh; all: number; grow: number }
+	const libraries: Library[] = [];
+	const libraryOf = (row: number) => libraries[row] ??= (() => {
+		const [frame, books] = rowLibrary(row).map((g, i) => mesh(trim(g), HOUSE, 0, !i)), g = new THREE.Group(), all = books.geometry.attributes.position.count;
+		g.visible = false; g.add(frame, books); root.add(g);
+		return { g, books, all, grow: 1 };
+	})();
+	libraryOf(1); libraryOf(2);
+	function growLibrary(l: Library, grow: number) {
+		l.grow = Math.min(1, grow);
+		// Khung mọc từ sàn lên, hơi vọt quá rồi về; xong khung mới tới sách
+		const u = Math.min(1, l.grow / 0.35) - 1, v = Math.max(0, (l.grow - 0.35) / 0.65);
+		l.g.scale.y = Math.max(0.001, 1 + 2.2 * u ** 3 + 1.2 * u ** 2);
+		l.books.geometry.setDrawRange(0, Math.floor((l.all * v) / 3) * 3);
+	}
 	// Bồn hoa mép nam: gốc ở mép sàn, dời theo số dãy
 	const edge = new THREE.Group(), lip = makeOut();
 	for (let i = 0; i < COLS; i++) planter(lip.solid, deskPos(i).x, -0.15, "x", i);
@@ -288,6 +304,9 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 		copies.forEach((list, kind) => { for (const o of list) { o.count = Math.min(MAX, Math.max(0, Math.ceil((count - kind) / KINDS))); o.visible = o.count > 0 || !built; o.computeBoundingSphere(); } });
 		for (let r = 1; r < count; r++) wallOf(r);
 		walls.forEach((g, r) => { g.visible = r < count; });
+		for (let r = 1; r < count; r++) libraryOf(r);
+		// Lúc mở app thì kệ có sẵn; dãy mở thêm về sau thì kệ mọc lên
+		libraries.forEach((l, r) => { const on = r < count; if (on && !l.g.visible) growLibrary(l, built ? 0 : 1); l.g.visible = on; });
 		edge.position.z = D;
 		mood.fit(D); size.value.y = D;
 		screens.rows(count); chairs.rows(count);
@@ -329,9 +348,9 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 		},
 		screen: screens.set,
 		stats: paintStats2,
-		update(sim, now, lively, t, dt) {
+		update(sim, now, lively, t, dt, hour = hourOf(now)) {
 			live = live < 0 ? lively : live + (lively - live) * (1 - Math.exp(-1.6 * dt));
-			mood.update(now, live);
+			mood.update(hour, live);
 			lit.color.lerpColors(zero, warm, mood.lamp); silk.color.copy(lit.color);
 			halo.opacity = mood.lamp * 0.62;
 			northSun.opacity = mood.north * 0.36; westSun.opacity = mood.west * 0.3;
@@ -349,6 +368,7 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 			hands[0].rotation.z = -((now.getHours() % 12) + min / 60) * (Math.PI / 6);
 			hands[1].rotation.z = -min * (Math.PI / 30);
 			hands[2].rotation.z = -sec * (Math.PI / 30);
+			for (const l of libraries) if (l && l.grow < 1 && l.g.visible) growLibrary(l, l.grow + dt / 3);
 			lamps.update(t, live); chairs.update(sim, dt); steam.update(t, live); pool.update(sim, mood.lamp, t, dt);
 			spin += (9 * live - spin) * (1 - Math.exp(-0.8 * dt)); blades.rotation.z -= spin * dt;
 			let near = sim.doorway, cold = false;

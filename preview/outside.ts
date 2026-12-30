@@ -17,7 +17,7 @@ renderer.info.autoReset = false;
 await Promise.all(["500", "700"].map(w => document.fonts.load(`${w} 24px "Be Vietnam Pro"`, "Việc xong ế ỡ ằ")));
 /** Vỏ phòng trơn có lỗ cửa sổ thật, để xem cảnh qua cửa khi phòng thật đang sửa dở. */
 async function shell(): Promise<RoomView> {
-	const { makeMood } = await import("../src/scene/light.ts"), mood = makeMood(), root = new THREE.Group(), walls = new THREE.Group(), H = 4.2;
+	const { hourOf, makeMood } = await import("../src/scene/light.ts"), mood = makeMood(), root = new THREE.Group(), walls = new THREE.Group(), H = 4.2;
 	root.add(mood.root, walls);
 	const build = (depth: number) => {
 		walls.clear();
@@ -33,7 +33,7 @@ async function shell(): Promise<RoomView> {
 			slab(u, long, 0, H);
 		}
 	};
-	return { root, rebuild(sim) { build(sim.layout.depth); mood.fit(sim.layout.depth); }, screen() {}, stats() {}, update(_s, now, lively, t) { mood.update(now, lively); void t; }, background: mood.background, mood } as RoomView;
+	return { root, rebuild(sim) { build(sim.layout.depth); mood.fit(sim.layout.depth); }, screen() {}, stats() {}, update(_s, now, lively, t) { mood.update(hourOf(now), lively); void t; }, background: mood.background, mood } as RoomView;
 }
 const scene = new THREE.Scene(), room = q.has("vo") ? await shell() : await (await import("../src/scene/room.ts")).makeRoom(renderer), sim = new Sim(), view = new View(canvas);
 let seed = num("hat", 0);
@@ -42,7 +42,7 @@ if (seed) { seed *= 7919; for (let i = 0; i < 9; i++) random(); }
 const s0 = performance.now(), outside = makeOutside(q.has("hat") ? random : Math.random), buildMs = performance.now() - s0;
 scene.add(room.root, outside.root);
 const n = rows ? rows * 5 : num("nguoi", 6);
-sim.update(Array.from({ length: n }, (_, i): Worker => ({ id: `w${i}`, pid: i, title: "", cwd: "", project: ["tiem-banh", "so-tay", "ban-do"][i % 3], action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true })), Date.now());
+sim.update(Array.from({ length: n }, (_, i): Worker => ({ id: `w${i}`, pid: i, title: "", cwd: "", project: ["tiem-banh", "so-tay", "ban-do"][i % 3], action: "write", sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], app: "rscode", locked: "" })), Date.now());
 for (let i = 0; i < 100; i++) sim.tick(0.05);
 if (rows) (sim.layout as { depth: number }).depth = 9.7 + rows * ROW_D;
 room.rebuild(sim); view.setDepth(sim.layout.depth); outside.fit(sim.layout.depth);

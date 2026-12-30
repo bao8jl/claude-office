@@ -3,11 +3,13 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { GuestsView } from "../contract.ts";
 import { Guests, type Guest, type Job } from "../sim/guests.ts";
+import { W } from "../sim/layout.ts";
 import type { Sim } from "../sim/sim.ts";
-import { limb, makeBirds, makeBugs, makeDog, makeGecko, makeRobot, makeToys, makeTurtle, still } from "./animals.ts";
+import { footing } from "../sim/street.ts";
+import { makeBirds, makeBugs, makeDog, makeGecko, makeRobot, makeToys, makeTurtle, still } from "./animals.ts";
 import { release } from "./geo.ts";
 import { C } from "./palette.ts";
-import { ARM_L, ARM_R, Body, HEAD_Y, HIPS, LOWER, lump, mix, rollLook, SKULL, smooth, TORSO, UPPER, type Look } from "./person-look.ts";
+import { ARM_L, ARM_R, Body, HEAD_Y, HIPS, LOWER, lump, mix, rollLook, SKULL, smooth, TORSO, type Look } from "./person-look.ts";
 import { makePerson } from "./person.ts";
 
 const { sin, cos, max, min, PI, exp } = Math;
@@ -79,7 +81,7 @@ const SPOT = 2.3, DROP = 0.42;
 
 // ───────── Một người khách ─────────
 
-const Q = new THREE.Quaternion(), V = new THREE.Vector3(), U = new THREE.Vector3(), P = new THREE.Vector3(), O = new THREE.Vector3(), UPWARD = new THREE.Vector3(0, 1, 0);
+const Q = new THREE.Quaternion(), V = new THREE.Vector3(), U = new THREE.Vector3(), P = new THREE.Vector3(), UPWARD = new THREE.Vector3(0, 1, 0);
 
 function makeGuest(g: Guest) {
 	const p = makePerson(LOOKS[g.job], false), mesh = p.root.children[0] as THREE.SkinnedMesh, bones = mesh.skeleton.bones, root = new THREE.Group(), wear = WEAR[g.job];
@@ -96,41 +98,31 @@ function makeGuest(g: Guest) {
 	const load = g.job === "shipper" ? hang(parcel(), root) : g.job === "tea" ? hang(cups(), root) : null, wide = g.job === "shipper" ? 0.245 : 0.2;
 	const water = pail && hang(new Body().add(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(), new THREE.Vector3(0, 0, 0.12), new THREE.Vector3(0, -0.55, 0.2)), 6, 0.016, 5), "#cfeaf5"));
 	if (load) load.castShadow = true;
-	let pool: THREE.Mesh | null = null;
+	let pool: THREE.Mesh | null = null, beam: THREE.Mesh | null = null;
 	if (lamp) {
 		const h = SPOT / cos(DROP);
-		const beam = glow(new THREE.CylinderGeometry(0.035, 0.55, h, 18, 5, true).rotateX(-PI / 2).translate(0, 0, h / 2 + 0.12), (_x, _y, z) => 0.075 * (1 - z / (h + 0.13)) ** 1.6);
+		beam = glow(new THREE.CylinderGeometry(0.035, 0.55, h, 18, 5, true).rotateX(-PI / 2).translate(0, 0, h / 2 + 0.12), (_x, _y, z) => 0.075 * (1 - z / (h + 0.13)) ** 1.6);
 		lamp.add(beam);
 		pool = glow(new THREE.CircleGeometry(0.75, 22).rotateX(-PI / 2), (x, _y, z) => 0.2 * (1 - (x * x + z * z) / 0.5626));
 		const core = glow(new THREE.CircleGeometry(0.35, 18).rotateX(-PI / 2), (x, _y, z) => 0.17 * (1 - (x * x + z * z) / 0.1226));
 		core.position.y = 0.004; pool.add(core); p.root.add(pool);
 	}
-	const grip = [0, 0], goal = [new THREE.Vector3(), new THREE.Vector3()], want = [false, false], torso = bones[TORSO];
+	const grip = [0, 0], goal = p.grip, want = [false, false], torso = bones[TORSO];
 	let busy = 0, down = 0, lap = 0, turn = 0;
 
-	/** Đưa tay tới `goal` đè lên động tác sẵn có, vào ra đều êm. */
-	function hold(n: number, dt: number) {
-		const s = n ? -1 : 1, arm = bones[n ? ARM_R : ARM_L], fore = bones[(n ? ARM_R : ARM_L) + 1];
-		grip[n] += ((want[n] ? 1 : 0) - grip[n]) * (1 - exp(-8 * dt));
-		if (grip[n] < 0.01) return;
-		const k = smooth(grip[n]);
-		O.set(s * 0.235, 0.44, 0).applyQuaternion(torso.quaternion).add(torso.position);
-		V.set(0, -LOWER * fore.scale.y, 0).applyQuaternion(fore.quaternion).add(fore.position);
-		// Khuỷu đang chĩa đâu thì trôi dần từ đó sang hướng mới.
-		P.addVectors(O, V).multiplyScalar(-0.5).add(fore.position).normalize().multiplyScalar(1 - k).addScaledVector(U.set(s * 0.6, -0.75, -0.35).applyQuaternion(torso.quaternion), k);
-		V.lerp(goal[n], k);
-		arm.scale.y = fore.scale.y = 1;
-		limb(arm, fore, O, V, P, UPPER, LOWER, -1);
-	}
 	return {
 		root,
-		update(g: Guest, t: number, dt: number) {
+		/** `depth` là chiều dài phòng: tường chặn ánh đèn pin. */
+		update(g: Guest, depth: number, t: number, dt: number) {
 			p.root.visible = g.on;
 			if (load) load.visible = g.load !== 0;
 			if (!g.on) return;
 			const a = g.a, ease = 1 - exp(-6 * dt);
+			// Đồ nghề đặt theo dáng khung hình trước: lệch một khung thì mắt không thấy, đổi lại tay né đầu và thân như mọi người.
+			for (let n = 0; n < 2; n++) { grip[n] += ((want[n] ? 1 : 0) - grip[n]) * (1 - exp(-8 * dt)); goal[n].k = grip[n] < 0.01 ? 0 : smooth(grip[n]); }
 			p.update(a, t, dt);
-			const at = p.root.position, q = p.root.quaternion, yaw = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)), cy = cos(yaw), sy = sin(yaw), chest = torso.position.y;
+			if (a.trip) p.root.position.y = footing(p.root.position.x, p.root.position.z);
+			const at = p.root.position, q = p.root.quaternion, yaw = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)), cy = cos(yaw), sy = sin(yaw), chest = torso.position.y + at.y;
 			want[0] = want[1] = false;
 			if (tool && pail) {
 				tool.visible = !g.can; pail.visible = g.can;
@@ -139,12 +131,12 @@ function makeGuest(g: Guest) {
 					// Đẩy qua đẩy lại hình số tám trước mặt; đi đường thì xách dọc bên hông.
 					const s = sin(t * 2.7), head = V.set(mix(-0.4, 0.34 * s, busy), mix(0.14, 0, busy), mix(0.2, 0.86 + 0.07 * sin(t * 5.4), busy));
 					tool.position.copy(head);
-					U.set(mix(-0.3, -0.13 - 0.05 * s, busy), 1.5, mix(0.1, 0.24, busy)).sub(head).normalize();
+					U.set(mix(-0.52, -0.13 - 0.05 * s, busy), mix(1.5, 1.2, busy), mix(0.1, 0.27, busy)).sub(head).normalize();
 					tool.quaternion.setFromUnitVectors(UPWARD, U);
 					// Bàn lau nằm bẹp trên sàn dù cán nghiêng: chỉ cán ngả, nên quay thêm theo hướng đẩy.
 					tool.quaternion.multiply(Q.setFromAxisAngle(UPWARD, 0.35 * cos(t * 2.7) * busy));
-					goal[1].copy(head).addScaledVector(U, mix(0.88, 0.98, busy)); want[1] = true;
-					goal[0].copy(head).addScaledVector(U, 1.33); want[0] = busy > 0.3;
+					goal[1].copy(head).addScaledVector(U, mix(0.88, 0.95, busy)); want[1] = true;
+					goal[0].copy(head).addScaledVector(U, 1.28); want[0] = busy > 0.3;
 				} else {
 					goal[1].set(mix(-0.34, -0.1, busy), mix(0.72, 1.1, busy), mix(0.06, 0.36, busy)); want[1] = true;
 					goal[0].set(0.08, 0.98, 0.42); want[0] = busy > 0.5;
@@ -160,7 +152,7 @@ function makeGuest(g: Guest) {
 				load.position.set(mix(P.x, g.down.x, k), mix(P.y, g.down.y, k) + lift, mix(P.z, g.down.z, k)); load.rotation.y = turn;
 				want[0] = want[1] = down < 0.93;
 				const dx = load.position.x - at.x, dz = load.position.z - at.z, x = cy * dx - sy * dz, z = sy * dx + cy * dz;
-				for (let n = 0; n < 2; n++) goal[n].set(x + (n ? -wide : wide), load.position.y + 0.08, z - 0.03);
+				for (let n = 0; n < 2; n++) goal[n].set(x + (n ? -wide : wide), load.position.y - at.y + 0.08, z - 0.03);
 			}
 			if (note) {
 				lap += ((a.y > 0.4 && a.pose !== "stand" ? 1 : 0) - lap) * ease;
@@ -170,13 +162,24 @@ function makeGuest(g: Guest) {
 				const tap = a.pose === "type" && a.mode === "at" && sin(t * 0.8) > -0.6 ? 0.016 : 0;
 				for (let n = 0; n < 2; n++) { goal[n].set((n ? -0.085 : 0.085) + 0.02 * sin(t * 4.3 + n), note.position.y + 0.055 + tap * max(0, sin(t * 19 + n * 2.4)), note.position.z - 0.02); want[n] = lap > 0.6 && (a.pose === "type" || (n === 0 && a.pose === "drink")); }
 			}
-			if (lamp && pool) {
+			if (lamp && pool && beam) {
 				const w = 0.42 * sin(t * 0.75) + 0.16 * sin(t * 1.9), y = 1.02 + 0.015 * sin(t * 3);
 				goal[1].set(-0.2 + 0.1 * sin(w), y, 0.42); want[1] = true;
 				lamp.rotation.set(DROP, w, 0, "YXZ");
-				pool.position.set(goal[1].x + sin(w) * SPOT, 0.055, goal[1].z + cos(w) * SPOT); pool.rotation.y = w; pool.scale.z = 1.5;
+				// Đèn chĩa vào nhà thì dừng ở mặt tường, vũng sáng nằm trên tường chứ không lọt vào phòng.
+				const gx = goal[1].x, gz = goal[1].z, dx = sin(yaw + w), dz = cos(yaw + w), lx = at.x + gx * cy + gz * sy, lz = at.z + gz * cy - gx * sy;
+				const hx = lx < -0.3 ? (dx > 0 ? (-0.3 - lx) / dx : Infinity) : lx > W ? (dx < 0 ? (W - lx) / dx : Infinity) : 0, hz = lz < -0.3 ? (dz > 0 ? (-0.3 - lz) / dz : Infinity) : lz > depth ? (dz < 0 ? (depth - lz) / dz : Infinity) : 0;
+				const r = max(hx, hz), ex = lx + dx * r, ez = lz + dz * r, hit = r < SPOT && ex > -0.31 && ex < W + 0.01 && ez > -0.31 && ez < depth + 0.01, far = hit ? r : SPOT;
+				pool.position.set(gx + sin(w) * far, 0.055, gz + cos(w) * far); pool.scale.set(1, 1, 1.5); pool.rotation.set(0, w, 0);
+				if (hit) {
+					// Quay vũng sáng áp vào tường; nền nhà phía nam và đông chỉ là bờ thấp nên giữ dưới mép sàn.
+					const nx = hx > hz ? -Math.sign(dx) : 0, nz = hx > hz ? 0 : -Math.sign(dz);
+					U.set(nx * cy - nz * sy, 0, nz * cy + nx * sy);
+					pool.position.addScaledVector(U, 0.04); pool.position.y = max(0.3, y - Math.tan(DROP) * r); pool.scale.set(0.8, 1, 0.8);
+					pool.quaternion.setFromUnitVectors(UPWARD, U);
+				}
+				beam.scale.setScalar(far / SPOT);
 			}
-			hold(0, dt); hold(1, dt);
 			const palm = bones[ARM_R + 1];
 			V.set(0, -LOWER - 0.02, 0.02).applyQuaternion(palm.quaternion).add(palm.position);
 			if (lamp) lamp.position.copy(V);
@@ -189,18 +192,20 @@ function makeGuest(g: Guest) {
 	};
 }
 
-export function makeGuests(_sim: Sim): GuestsView & { brain: Guests } {
+export function makeGuests(_sim: Sim): GuestsView & { brain: Guests; dog: THREE.Vector3; turtle: THREE.Vector3 } {
 	const root = new THREE.Group(), brain = new Guests(), dog = makeDog(), birds = makeBirds(brain.birds.length), turtle = makeTurtle(), robot = makeRobot(), gecko = makeGecko(), bugs = makeBugs(), toys = makeToys();
 	root.add(dog.root, birds.root, turtle.root, robot.root, gecko.root, bugs.root, toys.root);
 	const bodies = new Map<Job, ReturnType<typeof makeGuest>>();
 	return {
 		root, brain,
+		/** Chỗ đang vẽ con vật, để bấm trúng hình chứ không phải chỗ trong bộ não. */
+		dog: dog.root.position, turtle: turtle.root.position,
 		update(sim, hour, t, dt) {
 			brain.tick(sim, hour, dt);
 			for (const g of brain.guests) {
 				let b = bodies.get(g.job);
 				if (!b && g.on) { b = makeGuest(g); bodies.set(g.job, b); root.add(b.root); }
-				b?.update(g, t, dt);
+				b?.update(g, sim.layout.depth, t, dt);
 			}
 			dog.update(brain.dog, t, dt); toys.update(brain.ball, brain.food, dog.mouth, dt); birds.update(brain.birds, t, dt); turtle.update(brain.turtle, t, dt);
 			robot.update(brain.robot, t, dt); gecko.update(brain.gecko, t, dt); bugs.update(brain.bugs, t);

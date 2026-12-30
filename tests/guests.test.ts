@@ -5,7 +5,7 @@ import { DOG_BOWL, Sim, type Pet } from "../src/sim/sim.ts";
 import type { Action, Worker } from "../src/types.ts";
 
 const seeded = (s: number) => () => (s = (s * 16807) % 2147483647) / 2147483647;
-const worker = (i: number, action: Action): Worker => ({ id: `w${i}`, pid: i, title: "", cwd: "", project: `p${i >> 1}`, action, sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true, chat: [], files: [], tokens: 0, model: "" });
+const worker = (i: number, action: Action): Worker => ({ id: `w${i}`, pid: i, title: "", cwd: "", project: `p${i >> 1}`, action, sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], app: "rscode", locked: "", chat: [], files: [], tokens: 0, model: "" });
 const WORK: Action[] = ["idle", "write", "read", "idle", "think", "command", "idle", "wait"];
 
 /** Cho cả nhà sống `minutes` phút, soát từng nhịp; trả về số liệu để soi. */
@@ -31,8 +31,9 @@ function live(hour: number, staff: number, seed: number, dt = 0.05, minutes = 20
 			o.longest = Math.max(o.longest, v.age);
 			assert.ok(chance(v.job, hour) > 0, `${v.job} tới sai giờ ${hour}`);
 			assert.ok(Number.isFinite(a.x + a.z + a.yaw), "vị trí hỏng");
-			if (a.y === 0 && a.mode !== "sitting" && a.mode !== "rising") assert.ok(sim.nav.ok(a.x, a.z), `${v.job} xuyên đồ ở ${a.x.toFixed(2)}, ${a.z.toFixed(2)} (${v.act})`);
+			if (!a.trip && a.y === 0 && a.mode !== "sitting" && a.mode !== "rising") assert.ok(sim.nav.ok(a.x, a.z), `${v.job} xuyên đồ ở ${a.x.toFixed(2)}, ${a.z.toFixed(2)} (${v.act})`);
 			for (const s of sim.actors.values()) {
+				if (s.trip) continue;
 				if (s.y > 0.1 || a.y > 0.1) { assert.ok(!(s.y > 0.1 && a.y > 0.1 && s.spot?.id === a.spot?.id), "ngồi chung ghế"); continue; }
 				o.ticks++;
 				if (Math.hypot(s.x - a.x, s.z - a.z) < 0.4) o.touch++;
@@ -67,7 +68,8 @@ for (const hour of [7, 12, 15, 21, 2]) for (const staff of [0, 5, 12]) test(`20 
 	assert.ok(o.still < 8, `đứng kẹt ${o.still.toFixed(1)} giây`);
 	assert.ok(o.touch <= o.ticks * 0.01, `đụng nhân viên ${o.touch}/${o.ticks} nhịp`);
 	assert.equal(o.birds > 0, hour > 5.75 && hour < 18, "chim chỉ có ban ngày");
-	assert.ok(o.dogMoved > (hour === 2 || !staff ? 1 : 40), `chó chỉ đi ${o.dogMoved.toFixed(0)} đơn vị`);
+	// Đêm vắng người thì chó ngủ yên trong ổ: bác bảo vệ chỉ đi ngoài sân.
+	if (staff || hour < 20 && hour > 6) assert.ok(o.dogMoved > (hour === 2 || !staff ? 1 : 40), `chó chỉ đi ${o.dogMoved.toFixed(0)} đơn vị`);
 	if (!staff && hour === 12) assert.ok(o.robot > 0, "nhà vắng mà robot không chạy");
 });
 test("máy chậm 5 hình mỗi giây vẫn chạy đúng", () => {

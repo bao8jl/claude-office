@@ -2,6 +2,8 @@ import type { Layout } from "./layout.ts";
 import { DOOR, W } from "./layout.ts";
 
 const C = 0.25, R = 0.3;
+/** Hai cánh cửa mở vào trong nằm dọc mép lối vào, dài gần 1 m. */
+const LEAVES = [-1, 1].map(s => ({ x0: -0.04, x1: 0.95, z0: DOOR.z + (s * DOOR.w) / 2 - 0.03, z1: DOOR.z + (s * DOOR.w) / 2 + 0.03 }));
 export interface P { x: number; z: number }
 
 /** Lưới đi lại: ô nào người đứng được mà không chạm đồ đạc. Bên ngoài cửa có một đoạn hành lang. */
@@ -13,11 +15,12 @@ export class Nav {
 		this.nx = Math.ceil((W - this.ox) / C);
 		this.nz = Math.ceil(l.depth / C);
 		this.free = new Uint8Array(this.nx * this.nz);
+		const blocks = [...l.blocks, ...LEAVES];
 		for (let j = 0; j < this.nz; j++) for (let i = 0; i < this.nx; i++) {
 			const x = this.ox + (i + 0.5) * C, z = (j + 0.5) * C;
 			const hall = x < R && Math.abs(z - DOOR.z) < DOOR.w / 2 - 0.2;
 			const room = x > R && x < W - R && z > R && z < l.depth - R;
-			const hit = l.blocks.some(b => x > b.x0 - R && x < b.x1 + R && z > b.z0 - R && z < b.z1 + R);
+			const hit = blocks.some(b => x > b.x0 - R && x < b.x1 + R && z > b.z0 - R && z < b.z1 + R);
 			this.free[j * this.nx + i] = (hall || room) && !hit ? 1 : 0;
 		}
 	}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeDemo } from "../src/demo.ts";
+import { Log } from "../src/inbox.ts";
 
 test("5 người: đủ mọi trạng thái, có người về và người tới trong 3 phút", () => {
 	for (let run = 0; run < 30; run++) {
@@ -33,4 +34,17 @@ test("số người đúng như chọn, 0 thì phòng trống", () => {
 	for (const n of [0, 1, 12]) assert.equal(makeDemo(n).tick(Date.now()).length, n);
 	const empty = makeDemo(0);
 	for (let t = 1; t < 300; t++) assert.equal(empty.tick(t * 1000).length, 0);
+});
+
+test("trò chuyện giả: đủ mọi loại mẩu tin, đi hết các trang không trùng, việc nào cũng có kết quả", async () => {
+	const demo = makeDemo(1), start = Date.now(), { id } = demo.tick(start)[0], log = new Log(await demo.chat(id, {}));
+	for (let now = start; now < start + 40_000; now += 1000) demo.tick(now);
+	if (!demo.tick(start + 40_000).some(w => w.id === id)) return;
+	log.newer(await demo.chat(id, { after: log.end }));
+	while (log.more) log.older(await demo.chat(id, { before: log.start }));
+	const parts = log.messages.flatMap(m => m.parts), tools = parts.filter(p => p.kind === "tool");
+	assert.deepEqual([...new Set(parts.map(p => p.kind === "media" ? p.type : p.kind))].sort(), ["audio", "image", "note", "text", "think", "tool", "video"]);
+	assert.equal(new Set(log.messages.map(m => m.key)).size, log.messages.length);
+	assert.ok(log.messages.every((m, i, all) => !i || m.at >= all[i - 1].at));
+	assert.ok(tools.filter(t => t.state === "run").length <= 1 && tools.some(t => t.state === "bad"));
 });

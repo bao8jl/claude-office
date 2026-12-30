@@ -4,7 +4,7 @@ import { C, PROJECTS } from "./palette.ts";
 
 export * from "./furniture-kit.ts";
 export { desk, MONITOR } from "./furniture-desk.ts";
-export { FAN, fanBlades, fixed, FRIDGE, fridgeDoor, LAMPS } from "./furniture-fixed.ts";
+export { FAN, fanBlades, fixed, FRIDGE, fridgeDoor, LAMPS, rowLibrary } from "./furniture-fixed.ts";
 
 /** Bồn hoa thấp viền mép sàn, nằm trong dải hẹp không ai bước tới. */
 export function planter(b: Bag, x: number, z: number, along: "x" | "z", seed: number) {

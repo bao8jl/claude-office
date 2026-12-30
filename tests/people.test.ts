@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Inbox, modelName, tokenText, weave, type Sent } from "../src/inbox.ts";
-import { meet } from "../src/people.ts";
+import { gather, meet } from "../src/people.ts";
 import type { Worker } from "../src/types.ts";
 
 test("tên giữ nguyên, người đang có mặt không trùng tên", () => {
@@ -41,4 +41,19 @@ test("lời vừa gửi nhập vào đúng chỗ trong trò chuyện", () => {
 test("tên model và độ dài đọc được", () => {
 	assert.deepEqual(["claude-opus-5-6", "claude-haiku-5-5-20260801", "claude-opus-5[1m]", "claude-sonnet-4-20250514", "<synthetic>", ""].map(modelName), ["Opus 5.6", "Haiku 5.5", "Opus 5", "Sonnet 4", "", ""]);
 	assert.deepEqual([400, 354_321, 1_240_000].map(tokenText), ["dưới 1 nghìn token", "354 nghìn token", "1,2 triệu token"]);
+});
+
+test("nhiều thực tập sinh thì gom lại, người đang xem luôn hiện", () => {
+	const all = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}` })), look = (n: number, seen: string | null, most = 4) => {
+		const g = gather(all(n), seen, most);
+		assert.equal(g.show.length + g.more, n);
+		return `${g.show.map(i => i.id)} +${g.more}`;
+	};
+	assert.equal(look(0, null), " +0");
+	assert.equal(look(4, null), "t0,t1,t2,t3 +0");
+	assert.equal(look(8, null), "t0,t1,t2 +5");
+	assert.equal(look(8, "t1"), "t0,t1,t2 +5");
+	assert.equal(look(8, "t6"), "t0,t1,t6 +5");
+	assert.equal(look(8, "ai-khác"), "t0,t1,t2 +5");
+	assert.equal(gather(all(8), null, Infinity).more, 0);
 });

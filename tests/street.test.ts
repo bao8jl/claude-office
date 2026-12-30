@@ -8,7 +8,8 @@ import { G, Kit, Softs } from "../src/scene/outside-kit.ts";
 import { Boards, buildFixed, buildFront } from "../src/scene/outside-town.ts";
 import { BUS_STOP, makeTraffic } from "../src/scene/outside-traffic.ts";
 import { makeWalkers } from "../src/scene/outside-walk.ts";
-import { W } from "../src/sim/layout.ts";
+import { DOOR, W } from "../src/sim/layout.ts";
+import { patrol, Street } from "../src/sim/street.ts";
 
 const dice = (seed: number) => () => { seed = (seed * 16807 + 11) % 2147483647; return seed / 2147483647; };
 /** Bộ dựng có ghi lại từng món gồm những tam giác nào. */
@@ -28,8 +29,8 @@ class Probe extends Kit {
 	}
 }
 interface Item { name: string; box: THREE.Box3; faces: { t: THREE.Triangle; box: THREE.Box3 }[] }
-const fixed = new Probe(), front = new Probe();
-buildFixed(fixed, new Softs(), new Boards()); buildFront(front, new Softs());
+const fixed = new Probe(), front = new Probe(), fixedSoft = new Softs(), frontSoft = new Softs();
+buildFixed(fixed, fixedSoft, new Boards()); buildFront(front, frontSoft);
 const still = fixed.items("", 0), at = (depth: number) => {
 	const wall = new THREE.BoxGeometry(W + 0.3, 4.6 - G, depth + 0.3).translate(W / 2 - 0.15, (4.6 + G) / 2, depth / 2 - 0.15), room = new Probe();
 	room.tag("office").put(wall.toNonIndexed(), "#fff", 0, 0, 0);
@@ -73,6 +74,25 @@ test("không có hai mặt phẳng trùng nhau gây nhấp nháy", () => {
 	assert.deepEqual([...seen], []);
 });
 
+test("bóng mềm, vũng sáng và phiến đá ngạch cửa không trùng mặt với đồ lát phẳng", () => {
+	type Flat = { y: number; r: number[]; name: string };
+	const span = (pos: number[], i: number, count: number, dz: number, name: string): Flat | null => {
+		const r = [Infinity, Infinity, -Infinity, -Infinity], y = pos[i + 1];
+		for (let n = 0; n < count; n++) { const p = i + n * 3; if (Math.abs(pos[p + 1] - y) > 1e-4) return null; r[0] = Math.min(r[0], pos[p]); r[1] = Math.min(r[1], pos[p + 2] + dz); r[2] = Math.max(r[2], pos[p]); r[3] = Math.max(r[3], pos[p + 2] + dz); }
+		return { y, r, name };
+	};
+	for (const depth of [14, 18.3, 26.9]) {
+		// Phiến đá ngạch cửa trong room.ts: s.box(0.62, 0.14, DOOR.w + 0.5, C.stone, -T - 0.33, -0.16, DOOR.z)
+		const soft: Flat[] = [{ y: -0.02, r: [-0.94, DOOR.z - DOOR.w / 2 - 0.25, -0.32, DOOR.z + DOOR.w / 2 + 0.25], name: "ngạch cửa" }], tops: Flat[] = [], bad = new Set<string>();
+		// Bóng chân người (0,04) và đèn xe (0,07) chạy khắp nơi nên không món lát phẳng nào được cao đúng bằng
+		for (const y of [0.04, 0.07]) soft.push({ y: G + y, r: [-60, -60, 90, 90], name: `lớp chạy ${y}` });
+		for (const [s, dz] of [[fixedSoft, 0], [frontSoft, depth]] as const) { const { pos } = s as unknown as { pos: number[] }; for (let i = 0; i < pos.length; i += 18) { const f = span(pos, i, 6, dz, "bóng mềm"); if (f) soft.push(f); } }
+		for (const [k, dz] of [[fixed, 0], [front, depth]] as const) for (const { name, faces } of k.items("", 0)) for (const { t } of faces) { const f = span([t.a, t.b, t.c].flatMap(v => v.toArray()), 0, 3, dz, name); if (f) tops.push(f); }
+		for (const s of soft) for (const t of tops) if (Math.abs(s.y - t.y) < 0.004 && Math.min(s.r[2], t.r[2]) - Math.max(s.r[0], t.r[0]) > 0.02 && Math.min(s.r[3], t.r[3]) - Math.max(s.r[1], t.r[1]) > 0.02) bad.add(`${t.name} ${t.y.toFixed(3)} đụng ${s.name}`);
+		assert.deepEqual([...bad], []);
+	}
+});
+
 test("người và xe đi lại không xuyên nhau, không đơ, không hiện ra giữa phố", () => {
 	const count: Record<string, number> = {}, first: Record<string, string> = {}, note = (what: string, more: string) => { count[what] = (count[what] ?? 0) + 1; first[what] ??= more; };
 	const depth = 18.3, solid = at(depth).filter(i => !/crown|curb|cable|deck|slab|path|lot$|pit|pond|steps|string|parasol|arm|bench|stool|house|alley|shelter|office|front:table/.test(i.name) && i.box.min.y < G + 0.6);
@@ -108,7 +128,57 @@ test("người và xe đi lại không xuyên nhau, không đơ, không hiện r
 	assert.deepEqual(first, {});
 });
 
+test("người của văn phòng đi chung phố với người dưng: không xuyên đồ, không đè nhau, không kẹt", () => {
+	const count: Record<string, number> = {}, first: Record<string, string> = {}, note = (what: string, more: string) => { count[what] = (count[what] ?? 0) + 1; first[what] ??= more; };
+	let done = 0;
+	for (const [n, [hour, depth]] of ([[7.4, 14], [12.2, 18.3], [17.4, 26.9], [21, 18.3]] as const).entries()) {
+		const solid = at(depth).filter(i => !/crown|curb|cable|deck|slab|path|lot$|pit|pond|steps|string|parasol|arm|alley/.test(i.name) && i.box.min.y < G + 0.6);
+		const random = dice(Number(process.env.HAT ?? 91) + n * 7919), traffic = makeTraffic(random, null, null, null), walk = makeWalkers(random, null, null, null, traffic.signals, traffic.bus), street = new Street();
+		walk.fit(depth); traffic.seed(hour); walk.seed(hour); street.fit(depth); street.passers = walk.list;
+		const still = new Map<object, number>(), touch = new Map<string, number>(), dt = 1 / 24, stops = new Map<object, ReturnType<typeof patrol>>();
+		let made = 0;
+		const who = () => ({ id: `w${made++}`, x: -1.4, z: DOOR.z, yaw: -Math.PI / 2, moved: 0 });
+		const guard = street.leave(who(), 1.35, true);
+		stops.set(guard, patrol(depth)); street.lead(guard, [stops.get(guard)![0]]);
+		for (let f = 0; f < 24 * 200; f++) {
+			if (f % (24 * 9) === 0) { if (made % 3) street.leave(who(), 2.2, made % 2 > 0); else street.come(who(), 3.3); }
+			street.passers = walk.list; walk.meet(street.trips);
+			walk.update(hour, dt); traffic.update(hour, 1, dt);
+			for (const t of [...street.trips]) {
+				const list = stops.get(t);
+				if (street.walk(t, dt)) { if (list?.length) { const next = list.shift()!; street.lead(t, [next]); } else { street.end(t); done++; continue; } }
+				const s = t.v < 0.05 ? (still.get(t) ?? 0) + dt : 0;
+				still.set(t, s);
+				if (s > 15) { note("đứng đơ", `${hour}h ${t.x.toFixed(1)},${t.z.toFixed(1)}`); still.set(t, 0); }
+				if (t.x < -2.4 || Math.abs(t.z - DOOR.z) > 1.7) for (const i of solid) if (t.x > i.box.min.x - 0.12 && t.x < i.box.max.x + 0.12 && t.z > i.box.min.z - 0.12 && t.z < i.box.max.z + 0.12) note(`xuyên ${i.name}`, `${list ? "bảo vệ" : t.out ? "về" : "tới"} ${t.x.toFixed(2)},${t.z.toFixed(2)} dài ${depth}`);
+				for (const q of [...walk.list, ...street.trips]) if (q !== t && Math.hypot(q.x - t.x, q.z - t.z) < 0.25) { const k = `${t.who.id} ${q.seed}`, n = (touch.get(k) ?? 0) + 1; touch.set(k, n); if (n === 24) note("đè người", `${hour}h ${list ? "bảo vệ" : t.out ? "về" : "tới"} ${t.x.toFixed(1)},${t.z.toFixed(1)}`); }
+				for (const m of traffic.list) { const dx = t.x - m.x, dz = t.z - m.z, l = dx * Math.sin(m.yaw) + dz * Math.cos(m.yaw), s = dx * Math.cos(m.yaw) - dz * Math.sin(m.yaw); if (Math.abs(l) < m.model.long / 2 + 0.1 && Math.abs(s) < m.model.wide / 2 + 0.1) note("xe đè", `${hour}h ${m.name} ${t.x.toFixed(1)},${t.z.toFixed(1)}`); }
+			}
+		}
+	}
+	if (process.env.PHO) console.log("đi hết phố", done, count);
+	assert.ok(done > 40, `mới ${done} người đi hết đường`);
+	assert.deepEqual(first, {});
+});
+
 test("mở app giờ nào phố cũng có người ngay, qua nửa đêm thì không xếp lại", () => {
 	for (const hour of [0, 9, 17.5, 23.9]) assert.ok(jumped(-1, hour));
 	assert.ok(!jumped(23.99, 0.01)); assert.ok(jumped(23, 6));
+});
+
+test("chim không bay xuyên văn phòng dù phòng dài hay ngắn", () => {
+	const flights: [number, number][] = [];
+	for (const depth of [14, 18.3, 31.2]) {
+		const animals = makeAnimals(dice(77), null, null, [], []);
+		animals.fit(depth); animals.seed(12);
+		for (let f = 0; f < 24 * 600; f++) {
+			animals.update(12, 0, 1 / 24);
+			for (const b of animals.birds) if (b.mode === "fly") {
+				flights.push([b.y, b.lift]);
+				assert.ok(b.lift < 14, `vọt cao quá ${b.lift}`);
+				if (b.x > -0.4 && b.x < W + 0.4 && b.z > -0.4 && b.z < depth + 0.4) assert.ok(b.y > 4.6, `chim xuyên phòng ở ${b.x.toFixed(1)},${b.y.toFixed(1)},${b.z.toFixed(1)}`);
+			}
+		}
+	}
+	assert.ok(flights.length > 500, "chim chẳng bay lần nào");
 });

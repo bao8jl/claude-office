@@ -48,7 +48,7 @@ export class View {
 			d.x = e.clientX; d.y = e.clientY;
 		});
 		const end = (e: PointerEvent) => {
-			if (this.down && !this.down.moved && e.type === "pointerup") this.onClick(e.clientX, e.clientY);
+			if (this.down && !this.down.moved && e.type === "pointerup" && e.button === 0) this.onClick(e.clientX, e.clientY);
 			this.down = null;
 			canvas.style.cursor = "";
 		};
@@ -100,6 +100,7 @@ export class View {
 	fly(x: number, z: number, dist?: number) {
 		this.athome = false;
 		this.to.set(x, 0, z);
+		this.clamp(); // người đang ở ngoài phố thì chỉ nhìn tới mép phòng
 		if (dist) this.distTo = Math.min(dist, this.far);
 	}
 	setShift(px: number) { this.shiftTo = px / 2; }

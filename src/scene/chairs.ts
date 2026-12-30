@@ -1,7 +1,7 @@
 // Ghế xoay ở bàn làm việc: tách khỏi lưới bàn để lăn ra, đẩy vào, xoay theo người ngồi rồi tắt dần như lò xo.
 import * as THREE from "three";
 import { COLS, deskPos } from "../sim/layout.ts";
-import { CHAIR_SIDE, KID, type Sim } from "../sim/sim.ts";
+import { CHAIR_SIDE, KID, SMALL, type Sim } from "../sim/sim.ts";
 import { Bag, tone, VN } from "./furniture-kit.ts";
 import { SEATS } from "./furniture-desk.ts";
 import { PAINT } from "./geo.ts";
@@ -9,7 +9,7 @@ import { C } from "./palette.ts";
 import { Spring, Swivel, wrap } from "./spring.ts";
 
 /** Trục ghế so với tâm bàn: cất gọn dưới bàn, đang ngồi, kéo ra. */
-const TUCKED = -0.47, SEATED = -0.68, OUT = -0.86;
+const SEAT = 0.44, TUCKED = -0.47, SEATED = -0.68, OUT = -0.86;
 /** Tốc độ quay lớn nhất, rad/giây. */
 const FAST = 5;
 const MAX = 200; // shortcut: 40 dãy bàn như screens.ts, tăng cùng lúc.
@@ -24,7 +24,8 @@ function shapes() {
 	// Nệm trắng nhân với màu riêng từng ghế; phần khung xám nên vẫn ra màu sẫm.
 	const frame = "#6d6670";
 	top.box(0.4, 0.05, 0.4, frame, 0, 0.29, 0, { r: 0.02 }).box(0.64, 0.12, 0.6, C.white, 0, 0.32, 0.02, { r: 0.055, q: 3 });
-	top.box(0.09, 0.42, 0.05, frame, 0, 0.34, -0.33, { r: 0.02, rx: -0.08 }).box(0.6, 0.6, 0.13, tone(C.white, 0.94), 0, 0.6, -0.33, { r: 0.063, q: 3, rx: -0.12 }).box(0.36, 0.2, 0.08, tone(C.white, 0.8), 0, 0.64, -0.255, { r: 0.038, q: 2, rx: -0.12 });
+	// Lưng ghế dừng dưới gáy: đầu to nên lưng cao hơn là cắm vào đầu mỗi khi ngả ra.
+	top.box(0.09, 0.32, 0.05, frame, 0, 0.34, -0.33, { r: 0.02, rx: -0.08 }).box(0.6, 0.44, 0.13, tone(C.white, 0.94), 0, 0.56, -0.33, { r: 0.063, q: 3, rx: -0.12 }).box(0.36, 0.18, 0.08, tone(C.white, 0.8), 0, 0.6, -0.26, { r: 0.038, q: 2, rx: -0.12 });
 	for (const s of [-1, 1]) top.box(0.045, 0.24, 0.06, frame, s * 0.34, 0.38, 0, { r: 0.015 }).box(0.075, 0.05, 0.32, frame, s * 0.34, 0.6, 0.02, { r: 0.024, q: 2 });
 	return [base.geometry(), top.geometry()];
 }
@@ -32,13 +33,15 @@ function shapes() {
 export interface Chairs { root: THREE.Object3D; rows(n: number): void; update(sim: Sim, dt: number): void }
 export function makeChairs(): Chairs {
 	const [baseShape, topShape] = shapes(), base = new THREE.InstancedMesh(baseShape, PAINT, MAX), top = new THREE.InstancedMesh(topShape, PAINT, MAX);
-	const root = new THREE.Group(), m = new THREE.Matrix4(), color = new THREE.Color();
+	const root = new THREE.Group(), m = new THREE.Matrix4(), size = new THREE.Vector3(), color = new THREE.Color();
 	const list = Array.from({ length: MAX }, () => ({ z: new Spring(), y: new Spring(), yaw: new Swivel(), toZ: TUCKED, toY: 0, toYaw: 0, yawAim: 0, fresh: true }));
 	for (const o of [base, top]) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; o.count = 0; root.add(o); }
 	const write = (i: number) => {
 		const p = deskPos(i), c = list[i];
 		base.setMatrixAt(i, m.makeTranslation(p.x, 0, p.z + c.z.x));
-		top.setMatrixAt(i, m.makeRotationY(c.yaw.x).setPosition(p.x, c.y.x, p.z + c.z.x));
+		// Ghế của thực tập sinh nâng cao và lưng thấp theo cỡ người; mặt ngồi vẫn đúng chỗ.
+		const k = 1 - (1 - SMALL) * c.y.x / KID.up;
+		top.setMatrixAt(i, m.makeRotationY(c.yaw.x).scale(size.set(1, k, 1)).setPosition(p.x, c.y.x + SEAT * (1 - k), p.z + c.z.x));
 	};
 	for (let i = 0; i < MAX; i++) { list[i].z.set(TUCKED); write(i); top.setColorAt(i, color.set(SEATS[(i * 3 + 1) % 7])); }
 	/** Người của bàn này đang làm gì thì ghế muốn ở đâu. */

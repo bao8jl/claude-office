@@ -8,6 +8,8 @@ import { C } from "./palette.ts";
 export type Color = THREE.ColorRepresentation;
 /** Mặt đất ngoài phố. */
 export const G = -0.76;
+/** Bề dày mọi thứ lát phẳng trên mặt đất (lối đi, bãi đỗ). Phải thấp hơn các lớp bóng và vũng sáng (0,03 đến 0,07): bằng nhau là hai mặt tranh nhau, máy quay nhích là nháy. */
+export const PAVED = 0.02;
 /** Tâm khúc cua của con đường chữ L và bán kính tim đường. */
 export const BEND = -3.2, TURN = 4;
 /** Hai vạch sang đường: đoạn bắc ở x này, đoạn tây ở z này. */

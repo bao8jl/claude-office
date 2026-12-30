@@ -7,7 +7,7 @@ import { LAMPS } from "./furniture.ts";
 const HOURS: [number, string[], number, number, number, number][] = [
 	[0, ["#10183a", "#2f3a72", "#a392bd", "#8a6250", "#b9b4f0", "#2a2c4e"], 1.35, 0.5, 1, 1],
 	[5, ["#1b2650", "#5a5590", "#9290c8", "#7f5c4e", "#b4b8ff", "#393a63"], 1.35, 0.55, 1, 0.85],
-	[6.2, ["#6f86c4", "#ffbf9c", "#e8d8e2", "#bf9a84", "#ffc7a8", "#e3bba8"], 1.7, 1.6, 0.55, 0.2],
+	[6.2, ["#6f86c4", "#ffbf9c", "#d6dff5", "#a8a2ac", "#ffd2bd", "#cfd0e2"], 1.75, 1.5, 0.34, 0.14],
 	[7.5, ["#6fb2e6", "#ffe9c8", "#f8f2ee", "#d2b094", "#ffeacb", "#f0dfc8"], 1.8, 2.7, 0.08, 0],
 	[11, ["#55aae8", "#cfeefb", "#fdf8f2", "#d9b698", "#fff6e6", "#e7e8da"], 1.85, 3.1, 0, 0],
 	[15, ["#5aabe4", "#d8effa", "#fdf6ee", "#d9b698", "#fff1d8", "#e9e4d2"], 1.8, 3.1, 0, 0],
@@ -20,6 +20,7 @@ const KEYS = HOURS.map(([h, colors, ...n]) => ({ h, colors: colors.map(c => new 
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v)), soft = (a: number, b: number, v: number) => { v = clamp((v - a) / (b - a)); return v * v * (3 - 2 * v); };
 
+export const hourOf = (d: Date) => d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
 export interface Mood {
 	root: THREE.Object3D; background: THREE.Color; sun: THREE.Color;
 	/** Độ bật của đèn, độ tối của trời, nắng lọt qua cửa bắc và cửa tây (0..1). */
@@ -27,7 +28,8 @@ export interface Mood {
 	/** Nắng qua cửa: hạ một đơn vị cao thì đi ngang bấy nhiêu theo x và z. */
 	ray: THREE.Vector2;
 	fit(depth: number): void;
-	update(now: Date, lively: number): void;
+	/** `hour` 0..24 là giờ trong cảnh, có khi là buổi sếp chọn chứ không phải giờ thật. */
+	update(hour: number, lively: number): void;
 }
 export function makeMood(): Mood {
 	const root = new THREE.Group(), hemi = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight();
@@ -51,8 +53,7 @@ export function makeMood(): Mood {
 			points[3].position.set(W / 2, 3.6, (9.2 + depth) / 2);
 			points[3].distance = 20 + depth * 0.5;
 		},
-		update(now, lively) {
-			const h = now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
+		update(h, lively) {
 			let i = 1;
 			while (KEYS[i].h < h) i++;
 			const a = KEYS[i - 1], b = KEYS[i], k = (h - a.h) / (b.h - a.h), n = (j: number) => a.n[j] + (b.n[j] - a.n[j]) * k;

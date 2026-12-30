@@ -1,6 +1,6 @@
 // Đồ đứng yên của từng góc: bếp, cây nước, góc tiếp khách, kệ tài liệu, cây cối.
 import * as THREE from "three";
-import { CAT_BED, DOG_BED } from "../sim/layout.ts";
+import { CAT_BED, DOG_BED, rowShelves } from "../sim/layout.ts";
 import { Bag, blade, BOOKS, cactus, cup, dice, GREEN, mascot, mug, phin, pile, ROUND, sansevieria, spark, teapot, togo, tone, vine, VN, WARM, type Color, type Out } from "./furniture-kit.ts";
 import { C } from "./palette.ts";
 
@@ -76,7 +76,7 @@ function kitchen(o: Out) {
 	for (let i = 0; i < 3; i++) mug(b, sx + 0.3 + i * 0.13, 2.165, 0.12 + (i % 2) * 0.12, [C.clay, C.linen, C.forest][i], 0.95);
 	mascot(b, sx - 0.45, 2.785, 0.18, 1.1); vine(b, sx + 0.48, 2.785, 0.18, 0.5, 6, 0, 1); pile(b, sx + 0.02, 2.785, 0.18, 3, dice(9));
 	o.halo.flat(13.9, 0.05, 2.9, 7, 4.4, ROUND, WARM, 0.36);
-	for (const x of [12, 13.4, 14.8]) o.halo.flat(x, CT + 0.012, 1.1, 1.7, 1.5, ROUND, WARM, 0.4);
+	for (const x of [12, 13.4, 14.8]) o.halo.flat(x, CT + 0.032, 1.1, 1.7, 1.5, ROUND, WARM, 0.4);
 }
 
 /** Chỗ pha trà: bình trà đá có vòi, ấm trên đế, hộp trà, ly và chén. */
@@ -249,49 +249,73 @@ function olive(o: Out, x: number, z: number) {
 	}
 }
 
-/** Kệ sách cao dọc tường tây: x < 0.93, z 9.4 tới 13.6. Khung thép đen, đợt gỗ sồi. */
-function shelves(o: Out) {
-	const b = o.solid, rnd = dice(5), z0 = 9.44, z1 = 13.56, H = 2.16, D = 0.8, bay = (z1 - z0) / 3, levels = [0.1, 0.62, 1.13, 1.64];
-	b.box(0.03, H, z1 - z0 - 0.02, tone(C.oakDark, 0.8), 0.03, 0, (z0 + z1) / 2);
-	b.box(D + 0.04, 0.05, z1 - z0 + 0.04, C.oak, D / 2 + 0.02, H, (z0 + z1) / 2, { r: 0.012 }).box(D, 0.08, z1 - z0, C.black, D / 2, 0, (z0 + z1) / 2);
-	for (let i = 0; i <= 3; i++) for (const x of [0.05, D - 0.01]) b.box(0.04, H, 0.04, C.black, x, 0, z0 + i * bay);
-	for (let i = 0; i < 3; i++) for (let l = 0; l < 4; l++) {
-		const y = levels[l] + 0.035, a = z0 + i * bay + 0.05, end = a + bay - 0.1;
-		b.box(D, 0.035, bay, C.oak, D / 2, levels[l], z0 + (i + 0.5) * bay);
-		const kind = (i * 4 + l * 5) % 7;
+interface Case { z0: number; z1: number; d: number; bays: number; levels: number[]; h: number; seed: number }
+/** Một kệ sách dựa tường tây: khung thép đen, đợt gỗ sồi vào túi `b`; sách và đồ bày vào `f`, xếp từ đợt dưới lên. `seed` khác nhau thì đồ khác nhau. */
+function bookcase(b: Bag, f: Bag, { z0, z1, d, bays, levels, h, seed }: Case) {
+	const rnd = dice(seed + 5), bay = (z1 - z0) / bays, k = d / 0.8, mid = (z0 + z1) / 2, front = d - 0.058;
+	b.box(0.03, h, z1 - z0 - 0.02, tone(C.oakDark, 0.8), 0.03, 0, mid);
+	b.box(d + 0.04, 0.05, z1 - z0 + 0.04, C.oak, d / 2 + 0.02, h, mid, { r: 0.012 }).box(d, 0.08, z1 - z0, C.black, d / 2, 0, mid);
+	for (let i = 0; i <= bays; i++) for (const x of [0.05, d - 0.01]) b.box(0.04, h, 0.04, C.black, x, 0, z0 + i * bay);
+	for (let l = 0; l < levels.length; l++) for (let i = 0; i < bays; i++) b.box(d, 0.035, bay, C.oak, d / 2, levels[l], z0 + (i + 0.5) * bay);
+	for (let l = 0; l < levels.length; l++) for (let i = 0; i < bays; i++) {
+		const y = levels[l] + 0.035, a = z0 + i * bay + 0.05, end = a + bay - 0.1, kind = (i * 4 + l * 5 + seed) % 7;
 		let z = a + 0.02;
 		if (kind === 2) { // hộp lưu trữ
-			for (const c of [C.linen, C.stone, C.clay]) { b.box(0.6, 0.34, 0.36, c, 0.44, y, z + 0.19, { r: 0.015 }).box(0.01, 0.07, 0.14, C.white, 0.745, y + 0.18, z + 0.19); z += 0.4; }
+			for (const c of [C.linen, C.stone, C.clay]) { if (z + 0.36 > end) break; f.box(0.6 * k, 0.34, 0.36, c, front - 0.302 * k, y, z + 0.19, { r: 0.015 }).box(0.01, 0.07, 0.14, C.white, front + 0.001, y + 0.18, z + 0.19); z += 0.4; }
 			continue;
 		}
 		if (kind === 5) { // bìa còng cùng cỡ
-			for (; z + 0.12 < end; z += 0.115) b.box(0.56, 0.4, 0.1, [C.forest, C.linen, C.black, C.clay][Math.floor((z - a) / 0.35) % 4], 0.46, y, z + 0.05).box(0.006, 0.12, 0.06, C.white, 0.742, y + 0.2, z + 0.05);
+			for (; z + 0.12 < end; z += 0.115) f.box(0.56 * k, 0.4, 0.1, [C.forest, C.linen, C.black, C.clay][(Math.floor((z - a) / 0.35) + seed) % 4], front - 0.282 * k, y, z + 0.05).box(0.006, 0.12, 0.06, C.white, front, y + 0.2, z + 0.05);
 			continue;
 		}
 		const gap = a + (0.25 + rnd() * 0.45) * bay; // chừa một khoảng cho món trang trí
 		let filled = false;
 		while (z < end - 0.05) {
-			if (!filled && z > gap) {
-				const c = z + 0.17, pick = (i + l * 3) % 5;
-				if (pick === 0) (l ? mascot(b, 0.55, y, c, 1.15, Math.PI / 2) : helmet(b, 0.52, y, c));
-				else if (pick === 1) b.ball(0.13, "#5b9fc9", 0.5, y + 0.21, c, {}, 12).any(new THREE.TorusGeometry(0.15, 0.01, 4, 16, Math.PI * 1.2), C.black, { x: 0.5, y: y + 0.21, z: c, rz: -1.8 }).cyl(0.03, 0.08, 0.05, C.oakDark, 0.5, y, c, 10);
-				else if (pick === 2) pile(b, 0.5, y, c, 5, rnd);
-				else b.box(0.12, 0.05, 0.12, C.black, 0.52, y, c).box(0.03, 0.22, 0.1, "#ffe08a", 0.52, y + 0.05, c, { r: 0.01, ry: 0.3 });
+			if (!filled && z > gap && z + 0.34 < end + 0.05) {
+				const c = z + 0.17, x = 0.52 * k, pick = (i + l * 3 + seed) % 5;
+				if (pick === 0) (l ? mascot(f, x, y, c, 1.15, Math.PI / 2) : helmet(f, x, y, c));
+				else if (pick === 1) f.ball(0.13, "#5b9fc9", x, y + 0.21, c, {}, 12).any(new THREE.TorusGeometry(0.15, 0.01, 4, 16, Math.PI * 1.2), C.black, { x, y: y + 0.21, z: c, rz: -1.8 }).cyl(0.03, 0.08, 0.05, C.oakDark, x, y, c, 10);
+				else if (pick === 2) pile(f, x, y, c, 5, rnd);
+				else f.box(0.12, 0.05, 0.12, C.black, x, y, c).box(0.03, 0.22, 0.1, "#ffe08a", x, y + 0.05, c, { r: 0.01, ry: 0.3 });
 				z += 0.36; filled = true;
 				continue;
 			}
-			const w = 0.045 + rnd() * 0.05, h = 0.29 + rnd() * 0.13, d = 0.46 + rnd() * 0.1, c = BOOKS[Math.floor(rnd() * BOOKS.length)];
-			b.box(d, h, w, c, 0.78 - d / 2 - 0.04, y, z + w / 2);
-			if (rnd() < 0.5) b.box(0.004, 0.03, w * 0.96, C.cream, 0.743, y + h * 0.72, z + w / 2);
-			z += w + 0.006;
+			z = book(f, front, y, z, k, rnd);
 		}
 	}
+}
+/** Một cuốn sách dựng đứng, gáy ở `front`; trả về chỗ cho cuốn kế tiếp. */
+function book(b: Bag, front: number, y: number, z: number, k: number, rnd: () => number): number {
+	const w = 0.045 + rnd() * 0.05, h = 0.29 + rnd() * 0.13, d = (0.46 + rnd() * 0.1) * k, c = BOOKS[Math.floor(rnd() * BOOKS.length)];
+	b.box(d, h, w, c, front + 0.002 - d / 2 - 0.004, y, z + w / 2);
+	if (rnd() < 0.5) b.box(0.004, 0.03, w * 0.96, C.cream, front, y + h * 0.72, z + w / 2);
+	return z + w + 0.006;
+}
+/** Kệ chính cạnh cửa ra vào, có từ đầu: x < 0.93, z 9.4 tới 13.6. */
+function shelves(o: Out) {
+	const b = o.solid, H = 2.16;
+	bookcase(b, b, { z0: 9.44, z1: 13.56, d: 0.8, bays: 3, levels: [0.1, 0.62, 1.13, 1.64], h: H, seed: 0 });
 	vine(b, 0.62, H + 0.05, 9.85, 0.75, 4, 1, 0);
 	b.box(0.42, 0.24, 0.5, "#d9b48a", 0.45, H + 0.05, 10.7, { r: 0.01, ry: 0.1 }).box(0.43, 0.02, 0.1, "#f1ddbf", 0.45, H + 0.28, 10.7, { ry: 0.1 });
 	cactus(b, 0.48, H + 0.05, 11.5, 1.5, 1, C.white);
 	mascot(b, 0.5, H + 0.05, 11.98, 1.35, 1.1);
 	helmet(b, 0.5, H + 0.05, 12.5, 1.25);
 	vine(b, 0.62, H + 0.05, 13.15, 0.5, 8, 1, 0);
+}
+/** Kệ cao và kệ thấp dưới cửa sổ của dãy `row` (từ 1): [khung, sách]. */
+export function rowLibrary(row: number): [THREE.BufferGeometry, THREE.BufferGeometry] {
+	const { tall, low } = rowShelves(row), b = new Bag(), f = new Bag(), rnd = dice(row + 40), levels = row % 2 ? [0.1, 0.62, 1.13, 1.64] : [0.1, 0.6, 1.08, 1.56, 2.04], h = levels.at(-1)! + 0.52, lh = 1.02, mid = (tall.z0 + tall.z1) / 2;
+	bookcase(b, f, { ...low, bays: 2, levels: [0.08, 0.55], h: lh, seed: row * 5 + 1 });
+	// Hàng sách trên nóc kệ thấp giữa hai chặn đen, đúng tầm với tay
+	let z = low.z0 + 0.62;
+	const end = low.z1 - 0.62;
+	for (const s of [z - 0.02, end + 0.02]) b.box(0.22, 0.22, 0.02, C.black, 0.34, lh + 0.05, s);
+	while (z < end - 0.09) z = book(f, 0.45, lh + 0.05, z, 0.42, rnd);
+	bookcase(b, f, { ...tall, bays: 1, levels, h, seed: row * 3 + 2 });
+	const top = h + 0.05;
+	if (row % 2) { mascot(f, 0.34, top, mid + 0.36, 1.3, 1.1); vine(f, 0.44, top, mid - 0.3, 0.6, row + 10, 1, 0); }
+	else { cactus(f, 0.34, top, mid + 0.38, 1.4, row / 2, C.clay); helmet(f, 0.34, top, mid - 0.05, 1.2); vine(f, 0.44, top, mid - 0.42, 0.45, row + 10, 1, 0); }
+	return [b.geometry(), f.geometry()];
 }
 /** Mũ bảo hiểm nửa đầu, mặt quay ra phòng. */
 function helmet(b: Bag, x: number, y: number, z: number, s = 1) {

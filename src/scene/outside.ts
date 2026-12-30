@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import type { OutsideView } from "../contract.ts";
 import { W } from "../sim/layout.ts";
+import { fog } from "../sim/street.ts";
 import { makeAnimals } from "./outside-animals.ts";
 import { jumped, want } from "./outside-day.ts";
 import { G, GROUND, Kit, POND, Shades, SIGN, Softs, SOFT, TOWN, Troupe, U } from "./outside-kit.ts";
@@ -98,8 +99,9 @@ export function makeOutside(random: () => number = Math.random): OutsideView {
 			walkers.fit(depth); animals.fit(depth);
 			U.room.value.set(W, depth);
 			// Phòng dài thì camera lùi xa: sương cũng lùi theo.
-			U.far.value = 38 + (depth - 14) * 0.45;
+			U.far.value = fog(depth);
 		},
+		meet(street) { street.passers = walkers.list; walkers.meet(street.trips); },
 		update({ night, lamp, background, hour }, t, dt) {
 			clock += dt;
 			// Đồng hồ máy có thể chạy nhiều ngày: gói lại cho bộ tô khỏi mất độ mịn.

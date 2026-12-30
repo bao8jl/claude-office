@@ -7,6 +7,8 @@ import { MONITOR, Quads, ROUND, sparkShape } from "./furniture.ts";
 import { trim } from "./geo.ts";
 import { C } from "./palette.ts";
 
+/** Độ cao quầng sáng trên mặt bàn: hở với tờ giấy trên cùng (0,835), bằng nhau thì nháy (tests/planes.test.ts). */
+export const GLOW_Y = 0.8385;
 /** Màu màn hình theo loại việc. */
 const GLOW: Record<ScreenKind, THREE.Color> = Object.fromEntries(Object.entries({
 	off: "#000000", idle: "#5a6f96", code: "#7f8dff", terminal: "#49d68a", globe: "#58b4ff", page: "#ffffff", dots: "#c493ff", error: "#ff5a4a", alert: "#ffa03d", talk: "#5fd6cc",
@@ -16,23 +18,23 @@ const ASLEEP = new THREE.Color("#a5674f"), AWAKE = new THREE.Color("#ff8a5c"), U
 const MAX = 200; // shortcut: vẽ tối đa 40 dãy bàn, tăng số này nếu có hơn 200 nhân viên.
 export interface Screens { root: THREE.Object3D; set(cell: number, kind: ScreenKind): void; rows(n: number): void; update(t: number, dark: number): void }
 export function makeScreens(blob: THREE.Texture): Screens {
-	const M = MONITOR, w = M.w + 0.135, h = M.h + 0.135, glowing = new THREE.MeshBasicMaterial({ toneMapped: false });
-	// Viền sáng: thanh mỏng ló ra ở mép trên và hai bên, nằm sau vỏ.
-	const bar = (sx: number, sy: number, x: number, y: number) => new THREE.BoxGeometry(sx, sy, 0.02).translate(x, y, 0);
+	const M = MONITOR, w = M.w + 2 * M.rim + 0.03, h = M.h + 2 * M.rim + 0.03, glowing = new THREE.MeshBasicMaterial({ toneMapped: false });
+	// Mặt kính ở phía người ngồi: chỉ ló ra một đường mảnh ở mép trên và hai bên, áp sát vỏ.
+	const bar = (sx: number, sy: number, x: number, y: number) => new THREE.BoxGeometry(sx, sy, 0.016).translate(x, y, 0);
 	const rim = new THREE.InstancedMesh(mergeGeometries([bar(w, 0.05, 0, h / 2 - 0.025), bar(0.05, h, w / 2 - 0.025, 0), bar(0.05, h, 0.025 - w / 2, 0)], false)!, glowing, MAX);
-	const badge = new THREE.InstancedMesh(trim(sparkShape(0.125).toNonIndexed()), glowing, MAX);
+	const badge = new THREE.InstancedMesh(trim(sparkShape(0.06).toNonIndexed()), glowing, MAX);
 	// Ánh hắt: một quầng nằm trên phần mặt bàn phía người ngồi, một quầng phủ lên ngực và mặt họ (dựng nghiêng về phía camera).
 	const [u0, , u1] = ROUND, u = (k: number) => u0 + (u1 - u0) * k, k = Math.SQRT1_2 * 0.62, px = 0.24, pz = -0.36;
 	const light = new Quads().add([[-1.05, 0, 0.56], [0.9, 0, 0.56], [0.9, 0, -0.2], [-1.05, 0, -0.2]], [u(0.04), 0.1, u(0.92), 0.8])
 		.add([[px - k, 0.02, pz + k], [px + k, 0.02, pz - k], [px + k, 1.2, pz - k], [px - k, 1.2, pz + k]], [u(0), 0, u(1), 1], "#fff", 0.62).geometry();
 	const glow = new THREE.InstancedMesh(light, new THREE.MeshBasicMaterial({ map: blob, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), MAX);
 	const m = new THREE.Matrix4(), c = new THREE.Color(), kinds: ScreenKind[] = Array(MAX).fill("off"), alarms = new Set<number>(), root = new THREE.Group();
-	const star = (i: number, s: number) => { const p = deskPos(i); badge.setMatrixAt(i, m.makeScale(s, s, 1).setPosition(p.x + M.x, M.y, p.z + M.z + M.spark)); };
+	const star = (i: number, s: number) => { const p = deskPos(i); badge.setMatrixAt(i, m.makeScale(s, s, 1).setPosition(p.x + M.x, M.y + M.logo, p.z + M.z + M.back + 0.002)); };
 	for (let i = 0; i < MAX; i++) {
 		const { x, z } = deskPos(i);
-		rim.setMatrixAt(i, m.makeTranslation(x + M.x, M.y, z + M.z - 0.035));
+		rim.setMatrixAt(i, m.makeTranslation(x + M.x, M.y, z + M.z + M.back - 0.043));
 		star(i, 1);
-		glow.setMatrixAt(i, m.makeTranslation(x, 0.835, z));
+		glow.setMatrixAt(i, m.makeTranslation(x, GLOW_Y, z));
 		rim.setColorAt(i, UNLIT); badge.setColorAt(i, ASLEEP); glow.setColorAt(i, GLOW.off);
 	}
 	for (const o of [rim, badge, glow]) { o.frustumCulled = false; o.count = 0; root.add(o); }

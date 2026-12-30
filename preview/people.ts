@@ -1,4 +1,4 @@
-// Xem thử nhân vật. ?pose=type,sleep  ?zoom=2  ?at=3.5 (đứng hình ở giây đó)  ?lineup=24 (nhiều seed)  ?seed=5  ?seeds=3,7,18  ?small  ?yaw=0.5  ?face  ?az=45,90 (mỗi góc một ô)  ?luc=1,2,3 (mỗi ô một thời điểm)  ?flow=type,raise (đổi động tác mỗi 3 giây)  ?strip=0.1&lineup=8 (cùng một người, mỗi bản trễ 0,1 giây, như cuộn phim)  ?sit (đứng lên ngồi xuống liên tục)  ?phim=2,4,12 (bộ não thật: một người vào cửa, đi tới bàn, làm việc, đứng dậy đi; 12 bản chụp từ giây 2 tới giây 4)  &gap=0 (bản sau dời sang bên)  ?meo=0,6,12 (mèo đi vòng tới ổ, nhảy vào nằm, có người vuốt thì nhảy ra)  &viec=write,wait (việc đổi mỗi &nhip=8 giây)  ?toc (mọi kiểu tóc)  ?ao (mọi kiểu áo)  ?dam=36 (từng ấy người không trùng dáng)  &uong=tea  &vat=dog (đang chơi với con gì: ?pose=pet,serve,coax,aim,throw)  &cho=fridge (chỗ đang đứng)  &nhin=2,3 (nhìn về điểm này)  ?phong=hammock:lounge,chess0,desk2=write (phòng thật, chỗ:động tác hoặc bàn=việc)
+// Xem thử nhân vật. ?pose=type,sleep  ?zoom=2  ?at=3.5 (đứng hình ở giây đó)  ?lineup=24 (nhiều seed)  ?seed=5  ?seeds=3,7,18  ?small  ?yaw=0.5  ?face  ?az=45,90 (mỗi góc một ô)  ?luc=1,2,3 (mỗi ô một thời điểm)  ?flow=type,raise (đổi động tác mỗi 3 giây)  ?strip=0.1&lineup=8 (cùng một người, mỗi bản trễ 0,1 giây, như cuộn phim)  ?sit (đứng lên ngồi xuống liên tục)  ?phim=2,4,12 (bộ não thật: một người vào cửa, đi tới bàn, làm việc, đứng dậy đi; 12 bản chụp từ giây 2 tới giây 4)  &gap=0 (bản sau dời sang bên)  ?meo=0,6,12 (mèo đi vòng tới ổ, nhảy vào nằm, có người vuốt thì nhảy ra)  &viec=write,wait (việc đổi mỗi &nhip=8 giây, &ve=20 là từ giây 20 thì ra về)  ?toc (mọi kiểu tóc)  ?ao (mọi kiểu áo)  ?dam=36 (từng ấy người không trùng dáng)  &uong=tea  &vat=dog (đang chơi với con gì: ?pose=pet,serve,coax,aim,throw)  &cho=fridge (chỗ đang đứng)  &nhin=2,3 (nhìn về điểm này)  ?phong=hammock:lounge,chess0,desk2=write (phòng thật, chỗ:động tác hoặc bàn=việc)
 import * as THREE from "three";
 import { CAT_BED, deskPos } from "../src/sim/layout.ts";
 import { newActor, newCat, newPet, Sim, type Actor, type Cat, type Drink, type Pet, type Pose } from "../src/sim/sim.ts";
@@ -8,7 +8,7 @@ import { Parts } from "../src/scene/geo.ts";
 import { C } from "../src/scene/palette.ts";
 
 const q = new URLSearchParams(location.search), num = (k: string, d: number) => Number(q.get(k) ?? d);
-const SEATED = ["rest", "think", "flip", "type", "watch", "globe", "phone", "panic", "stretch", "drink", "sleep", "pack", "puzzled"], SOFT = ["sofa", "nap"];
+const SEATED = ["rest", "think", "flip", "type", "watch", "globe", "phone", "panic", "stretch", "drink", "sleep", "pack", "puzzled", "relief"], SOFT = ["sofa", "nap"];
 const ALL: Pose[] = ["walk", "stand", "raise", "type", "think", "flip", "watch", "globe", "phone", "panic", "stretch", "puzzled", "drink", "rest", "sleep", "pack", "shelf", "brew", "fill", "sofa", "nap", "chat", "gaze", "pet", "listen", "feed", "bench", "chess"];
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -36,7 +36,7 @@ const actor = (id: string, pose: Pose, x: number, z: number, seat: number, kind:
 	watch: q.has("nhin") ? { x: +q.get("nhin")!.split(",")[0], z: +q.get("nhin")!.split(",")[1] } : null,
 });
 const desk = () => new Parts().box(1.7, 0.06, 0.8, C.woodLight, { y: 0.79, z: 0.8 }).box(0.06, 0.76, 0.7, C.wood, { x: -0.78, y: 0.38, z: 0.8 }).box(0.06, 0.76, 0.7, C.wood, { x: 0.78, y: 0.38, z: 0.8 })
-	.box(0.46, 0.03, 0.16, C.cream, { y: 0.835, z: 0.53 }).box(0.07, 0.03, 0.1, C.cream, { x: -0.31, y: 0.835, z: 0.52 });
+	.box(0.46, 0.03, 0.16, C.cream, { y: 0.835, z: 0.53 }).box(0.07, 0.03, 0.1, C.cream, { x: -0.47, y: 0.835, z: 0.56 });
 const chair = () => new Parts().box(0.5, 0.08, 0.5, C.teal, { y: 0.4, z: 0 }).box(0.46, 0.5, 0.07, C.teal, { y: 0.78, z: -0.3 }).cyl(0.04, 0.04, 0.36, C.dark, { y: 0.18 }).cyl(0.2, 0.22, 0.04, C.dark, { y: 0.03 });
 const sofa = () => new Parts().box(0.95, 0.4, 0.8, C.coral, { y: 0.26, z: 0.02 }, 0.1).box(0.95, 0.9, 0.25, C.coral, { y: 0.5, z: -0.42 }, 0.1).box(0.18, 0.62, 0.85, C.coral, { x: 0.52, y: 0.31, z: 0 }, 0.08).box(0.18, 0.62, 0.85, C.coral, { x: -0.52, y: 0.31, z: 0 }, 0.08);
 
@@ -114,10 +114,10 @@ if (film) {
 	const worker = { id: "w", project: "x", action: "idle", interns: [], idleSince: 0 } as never, copies = Array.from({ length: n }, () => makePerson(num("seed", 1) * 7919, q.has("small")));
 	for (const p of copies) scene.add(p.root);
 	for (const g of [desk(), chair()]) { const m = g.mesh(), at = deskPos(0); m.position.set(at.x, 0, at.z - 0.62); scene.add(m); }
-	sim.update([], 0);
+	sim.update([], 0); sim.tick(1 / 60);
 	steps.push((t, dt) => {
 		(worker as { action: string }).action = jobs[Math.floor(t / beat) % jobs.length];
-		sim.update([worker], t * 1000); sim.tick(dt);
+		sim.update(t > num("ve", 1e9) ? [] : [worker], t * 1000); sim.tick(dt);
 		const a = sim.actors.get("w")!;
 		copies.forEach((p, i) => { if (t > from + (to - from) * i / Math.max(1, n - 1) + 1e-6) return; p.update(a, t, dt); p.root.position.x += i * num("gap", 0); });
 	});

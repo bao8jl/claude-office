@@ -1,6 +1,6 @@
 // Sân trong: hồ koi vuông viền bê tông có vách nước, võng vải khung thép, bàn cờ gọn, ghế băng gỗ, tường cây.
 import * as THREE from "three";
-import { CHESS, HAMMOCK, POND, YARD, type Sling } from "../sim/layout.ts";
+import { BENCH, CHESS, HAMMOCK, POND, STOOL, YARD, type Sling } from "../sim/layout.ts";
 import type { Sim } from "../sim/sim.ts";
 import { Bag, blade, cactus, dice, GREEN, LAMPS, ROUND, sansevieria, spark, SQUARE, tone, WARM, type Out } from "./furniture.ts";
 import { HOUSE, release } from "./geo.ts";
@@ -25,7 +25,7 @@ function pond(o: Out) {
 	// Sỏi đáy
 	for (let i = 0; i < 34; i++) b.ball(0.035 + rnd() * 0.035, ["#5f7d78", "#7c9288", "#4d6c6b"][i % 3], x + (rnd() - 0.5) * 2.8, 0.04, z + (rnd() - 0.5) * 1.8, { sy: 0.5 }, 5);
 	// Vách nước: bê tông đổ khuôn đứng trên gờ sau, bông hoa Claude nổi mờ trên mặt vách
-	b.box(w, 1.06 - RIM, 0.2, tone(C.concrete, 1.03), x, RIM, BACK, { r: 0.012 }).box(w + 0.04, 0.04, 0.26, C.black, x, 1.06, BACK, { r: 0.008 });
+	b.box(w, 1.06 - RIM, 0.12, tone(C.concrete, 1.03), x, RIM, BACK + 0.04, { r: 0.012 }).box(w + 0.04, 0.04, 0.16, C.black, x, 1.06, BACK + 0.04, { r: 0.008 }); // mỏng về phía sau cho người ra ghế băng khỏi quệt tay
 	for (const u of [-0.62, 0.52]) b.box(0.012, 0.7, 0.006, tone(C.concrete, 0.72), x + u, RIM + 0.01, BACK + 0.102);
 	b.box(FALL.w + 0.08, 0.05, 0.1, C.black, FALL.x, FALL.y, BACK + 0.14);
 	spark(b, 1.42, 0.7, BACK + 0.1, 0.2, C.clay, { sz: 0.35 });
@@ -66,17 +66,17 @@ function chess(o: Out) {
 	// Ghế đôn bọc vải, chân sồi
 	for (const k of [-0.85, 0.85]) {
 		const c = k < 0 ? C.clay : C.forest;
-		b.cyl(0.21, 0.21, 0.105, c, x + k, 0.32, z, 18).cyl(0.195, 0.21, 0.015, tone(c, 1.08), x + k, 0.425, z, 18);
-		for (let i = 0; i < 4; i++) { const a = i * 1.57 + 0.78; b.limb([x + k + Math.sin(a) * 0.19, 0, z + Math.cos(a) * 0.19], [x + k + Math.sin(a) * 0.13, 0.33, z + Math.cos(a) * 0.13], 0.016, 0.02, C.oakDark, 5); }
+		b.cyl(0.21, 0.21, 0.105, c, x + k, STOOL - 0.12, z, 18).cyl(0.195, 0.21, 0.015, tone(c, 1.08), x + k, STOOL - 0.015, z, 18);
+		for (let i = 0; i < 4; i++) { const a = i * 1.57 + 0.78; b.limb([x + k + Math.sin(a) * 0.19, 0, z + Math.cos(a) * 0.19], [x + k + Math.sin(a) * 0.13, STOOL - 0.11, z + Math.cos(a) * 0.13], 0.016, 0.02, C.oakDark, 5); }
 	}
 }
 
 /** Ghế băng: ván sồi dày trên hai khối bê tông. */
 function bench(b: Bag) {
-	const { x } = POND, z = 0.5;
-	for (const k of [-0.16, 0, 0.16]) b.box(2.15, 0.07, 0.145, C.oak, x, 0.37, z + k, { r: 0.012 });
-	for (const k of [-0.72, 0.72]) b.box(0.3, 0.37, 0.4, C.concrete, x + k, 0, z, { r: 0.015 });
-	b.box(0.34, 0.1, 0.34, C.sage, x - 0.89, 0.44, z - 0.02, { r: 0.045, q: 2, ry: 0.1 });
+	const { x } = POND, z = BENCH.z;
+	for (const k of [-0.16, 0, 0.16]) b.box(2.15, 0.07, 0.145, C.oak, x, STOOL - 0.07, z + k, { r: 0.012 });
+	for (const k of [-0.72, 0.72]) b.box(0.3, STOOL - 0.07, 0.4, C.concrete, x + k, 0, z, { r: 0.015 });
+	b.box(0.34, 0.1, 0.34, C.sage, x - 0.89, STOOL, z - 0.02, { r: 0.045, q: 2, ry: 0.1 });
 }
 
 function plants(o: Out) {
@@ -124,7 +124,7 @@ function plants(o: Out) {
 	sansevieria(o, 4.62, 0, 0.42, 0.95, C.white);
 	cactus(b, 5.05, 0, 0.32, 1.7, 1, C.concrete);
 	// Đèn cọc hắt sáng
-	for (const [x, z] of [[1.2, 6.05], [8.65, 2.95]]) { b.box(0.07, 0.42, 0.07, C.black, x, 0, z); o.lit.box(0.076, 0.05, 0.076, "#ffe2b0", x, 0.33, z); o.halo.flat(x, 0.047, z, 1.9, 1.9, ROUND, WARM, 0.7); }
+	for (const [x, z] of [[1.2, 6.05], [8.65, 2.95]]) { b.box(0.07, 0.42, 0.07, C.black, x, 0, z); o.lit.box(0.076, 0.05, 0.076, "#ffe2b0", x, 0.33, z); o.halo.flat(x, 0.044, z, 1.9, 1.9, ROUND, WARM, 0.7); }
 }
 /** Như `blade` nhưng lá nào chạm hai bức tường thì đổi hướng vào trong phòng. */
 function leafIn(b: Bag, p: number[], a: number, len: number, wide: number, up: number, droop: number, color: string, widths: number[]) {
@@ -144,7 +144,7 @@ export function garden(o: Out) {
 	pond(o); frame(o); chess(o); bench(o.solid); plants(o);
 	const [x, , z] = LAMPS.garden;
 	o.solid.tube(Array.from({ length: 13 }, (_, i) => wire(i / 12)), 0.009, C.black, 24, 3);
-	o.halo.flat(x, 0.05, z, 8.4, 6.6, ROUND, WARM, 0.36).flat(CHESS.x, 0.053, CHESS.z, 3.4, 3, ROUND, WARM, 0.25).flat(CHESS.x, 0.732, CHESS.z, 1, 1, SQUARE, WARM, 0.25);
+	o.halo.flat(x, 0.0515, z, 8.4, 6.6, ROUND, WARM, 0.36).flat(CHESS.x, 0.053, CHESS.z, 3.4, 3, ROUND, WARM, 0.25).flat(CHESS.x, 0.732, CHESS.z, 1, 1, SQUARE, WARM, 0.25);
 }
 
 // --- Phần chuyển động --------------------------------------------------------------------------------------------------
