@@ -10,8 +10,8 @@ const ICON = {
 	demo: "M2.8 12S6 6 12 6s9.2 6 9.2 6-3.2 6-9.2 6-9.2-6-9.2-6ZM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z",
 	home: "M4 9V4.5h4.5M15.5 4.5H20V9M20 15v4.5h-4.5M8.5 19.5H4V15",
 	close: "m6 6 12 12M18 6 6 18",
-	meet: "M8.5 10.5a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6ZM3 19c0-3.2 2.4-5.3 5.5-5.3S14 15.8 14 19M16 10.8a2.4 2.4 0 1 0-.6-4.7M16.5 13.9c2.6.2 4.5 2.1 4.5 5.1",
-	cup: "M5 9h11v5.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 14.5ZM16 10.5h1.5a2.5 2.5 0 0 1 0 5H16M8.5 3.5v2.3M12.5 3.5v2.3",
+	out: "M10 5H5.5v13.5H19V14M13.5 4.5h6v6M19.5 4.5 11 13",
+	send: "M4.5 12 20 4.5 15 20l-3.5-6.5ZM11.5 13.5 20 4.5",
 	big: "M14 4.5h5.5V10M19.5 4.5 13 11M10 19.5H4.5V14M4.5 19.5 11 13",
 };
 const STATE: Record<Action, [name: string, look: "work" | "wait" | "error" | "idle" | "unknown"]> = {
@@ -19,6 +19,14 @@ const STATE: Record<Action, [name: string, look: "work" | "wait" | "error" | "id
 	web: ["Đang tra mạng", "work"], delegate: ["Đang giao việc", "work"], wait: ["Chờ sếp", "wait"], error: ["Gặp lỗi", "error"],
 	idle: ["Đang rảnh", "idle"], unknown: ["Chưa rõ", "unknown"],
 };
+/** Lệnh hay dùng khi gõ "/"; chạy trong RSCode, ở đây chỉ điền chữ. */
+const COMMANDS: [string, string][] = [
+	["/compact", "Gom gọn cuộc trò chuyện"], ["/clear", "Quên hết, bắt đầu lại"], ["/context", "Xem bộ nhớ còn bao nhiêu"],
+	["/review", "Soát lại mã vừa sửa"], ["/init", "Viết sổ tay cho dự án"],
+];
+const SENT = "Đã gửi";
+/** Chuyện nhắn tin với từng người; giữ riêng để đổi người chọn không mất chữ. */
+interface Talk { draft: string; note: string; bad: boolean; said: string; before: string }
 /** Bảng rộng 340 cộng lề 16; style.css đọc lại qua --panel. */
 const PANEL = 356;
 
@@ -55,6 +63,7 @@ function span(ms: number): string {
 	return m < 1 ? "dưới 1 phút" : m < 60 ? `${m} phút` : hours < 24 ? `${hours} giờ${m % 60 ? ` ${m % 60} phút` : ""}` : `${Math.floor(hours / 24)} ngày`;
 }
 const ago = (at: number) => at <= 0 ? "không rõ" : Date.now() - at < 60_000 ? "vừa xong" : `${span(Date.now() - at)} trước`;
+const why = (e: unknown) => e instanceof Error ? e.message : String(e);
 const past = (s: string) => s.replace(/^Đang (.)/u, (_, c: string) => c.toUpperCase());
 
 const INLINE = /(`+)(.+?)\1|\*\*(.+?)\*\*|!?\[([^\]]+)\]\([^)]*\)|\*([^*\s](?:[^*]*[^*\s])?)\*/g;
@@ -111,7 +120,7 @@ function markdown(src: string): Node[] {
 export function makeUi(on: UiActions): UiView {
 	const root = document.getElementById("ui")!;
 	root.style.setProperty("--panel", `${PANEL}px`);
-	let selected: string | null = null, volume = -1, loud = 0.6, worker: Worker | null = null, panelKey = "";
+	let selected: string | null = null, volume = -1, loud = 0.6, worker: Worker | null = null, panelKey = "", trial = false;
 
 	// Góc trái
 	const count = h("span"), waiting = h("strong", "waiting"), hint = h("p", "hint", "Mở Claude Code là có người tới ngay.");
@@ -151,18 +160,27 @@ export function makeUi(on: UiActions): UiView {
 	const chips = h("div", "chips");
 	chips.role = "group";
 	chips.ariaLabel = "Nhân viên";
-	const bar = h("div", "bar paper", h("div", "acts", button("act main", () => on.meet(), icon(ICON.meet), "Họp nhanh"), button("act", () => on.party(), icon(ICON.cup), "Giải lao")), chips);
+	const bar = h("div", "bar paper", chips);
 	const chip = new Map<string, { el: HTMLButtonElement; key: string }>();
 	let noteTimer = 0;
+	function toast(s: string) {
+		clearTimeout(noteTimer);
+		note.textContent = s;
+		note.classList.add("is-on");
+		noteTimer = window.setTimeout(() => note.classList.remove("is-on"), 2500 + s.length * 40);
+	}
 
 	// Bảng bên phải
 	const stateDot = h("i"), stateName = h("span"), name = h("h2"), project = h("span"), swatch = h("i", "swatch"), title = h("p", "title");
 	const sentence = h("p", "sentence"), long = h("p", "long");
-	const waitBox = h("div", "waitbox", h("strong", "", "Đang chờ sếp"), "Mở RSCode để trả lời hoặc cấp quyền.");
+	const opener = (cls: string) => button(cls, () => { if (worker) on.openIn(worker.id).catch(e => toast(why(e))); }, icon(ICON.out), "Mở trong RSCode");
+	const openSmall = opener("open"), openBig = opener("open main"), waitText = h("span");
+	const waitBox = h("div", "waitbox", h("strong", "", "Đang chờ sếp"), waitText, openBig);
 	const interns = h("ul", "interns"), steps = h("ol", "steps"), reply = h("div", "reply");
 	const section = (label: string, body: HTMLElement) => h("section", "", h("h3", "", label), body);
 	const parts = { interns: section("Thực tập sinh", interns), steps: section("Vừa làm", steps), reply: section("Câu trả lời mới nhất", reply) };
-	const scroll = h("div", "scroll", waitBox, h("div", "now", sentence, long), parts.interns, parts.steps, parts.reply);
+	const saidText = h("span"), said = h("p", "said", h("span", "unseen", "Sếp nhắn: "), saidText);
+	const scroll = h("div", "scroll", waitBox, h("div", "now", sentence, long), parts.interns, parts.steps, parts.reply, said);
 	scroll.tabIndex = 0;
 	const close = () => {
 		const back = worker && chip.get(worker.id)?.el;
@@ -170,9 +188,119 @@ export function makeUi(on: UiActions): UiView {
 		back?.focus();
 	};
 	const closeButton = tool("Đóng", ICON.close, close);
+
+	// Ô nhắn tin
+	const talks = new Map<string, Talk>();
+	/** Đang chuyển tin cho ai; mỗi lúc một tin vì phía sau chỉ có một cửa sổ RSCode để điền. */
+	let sending = "", picks: string[] = [], picked = 0, menuOff = false;
+	const talk = (id: string): Talk => {
+		let t = talks.get(id);
+		if (!t) talks.set(id, t = { draft: "", note: "", bad: false, said: "", before: "" });
+		return t;
+	};
+	const box = h("textarea"), send = h("button", "send", icon(ICON.send), "Gửi"), status = h("p", "status"), help = h("p", "help"), commands = h("ul", "commands paper");
+	const form = h("form", "compose", commands, h("div", "field", box, send), status, help);
+	box.rows = 1;
+	box.setAttribute("aria-autocomplete", "list");
+	box.setAttribute("aria-controls", commands.id = "commands");
+	box.setAttribute("aria-describedby", help.id = "compose-help");
+	send.type = "submit";
+	status.role = "status";
+	commands.role = "listbox";
+	commands.ariaLabel = "Lệnh hay dùng";
+	commands.addEventListener("pointerdown", e => e.preventDefault()); // giữ tiêu điểm trong ô
+
+	function showCommands() {
+		const q = box.value.toLowerCase(), exact = COMMANDS.some(([c]) => c === q);
+		const on = !menuOff && !exact && !box.readOnly && !box.disabled && document.activeElement === box && /^\/\S*$/.test(q);
+		const next = on ? COMMANDS.filter(([c]) => c.startsWith(q)) : [];
+		if (next.map(c => c[0]).join() !== picks.join()) {
+			picks = next.map(c => c[0]); picked = 0;
+			commands.replaceChildren(...next.map(([c, about], i) => {
+				const li = h("li", "", h("strong", "", c), about);
+				li.role = "option"; li.id = `command-${i}`;
+				li.addEventListener("click", () => choose(c));
+				return li;
+			}));
+		}
+		commands.hidden = !picks.length;
+		[...commands.children].forEach((li, i) => { li.ariaSelected = String(i === picked); });
+		if (picks.length) box.setAttribute("aria-activedescendant", `command-${picked}`); else box.removeAttribute("aria-activedescendant");
+	}
+	function choose(command: string) {
+		if (!worker) return;
+		talk(worker.id).draft = command;
+		showTalk();
+	}
+	/** Chạy mỗi giây: chỉ chạm vào ô khi chữ khác bản nháp, nên con trỏ và tiêu điểm còn nguyên. */
+	function showTalk() {
+		if (!worker) return;
+		const w = worker, t = talk(w.id), who = name.textContent, can = w.rscode || trial, busy = sending === w.id;
+		if (box.value !== t.draft) box.value = t.draft;
+		box.disabled = !can;
+		box.readOnly = busy;
+		box.ariaLabel = `Nhắn cho ${who}`;
+		box.placeholder = !can ? "Không nhắn được từ đây" : w.action === "wait" ? "Cấp quyền trong RSCode" : `Nhắn cho ${who}…`;
+		send.disabled = !can || !!sending || !t.draft.trim();
+		form.classList.toggle("is-busy", busy);
+		status.classList.toggle("is-bad", t.bad);
+		text(status, busy ? "Đang chuyển tới RSCode…" : t.note);
+		text(help, !can ? "Phiên này không mở trong RSCode nên app chỉ xem được."
+			: sending && !busy ? "Đang chuyển tin cho người khác, chờ một chút."
+			: trial ? "Xem thử: nhân viên giả trả lời cho vui, không gửi đi đâu."
+			: "Gõ / để ra lệnh như trong RSCode, ví dụ /compact, /clear");
+		help.hidden = !!status.textContent;
+		// Bong bóng của sếp đứng sau câu trả lời cũ, có câu trả lời mới thì đứng trước nó.
+		said.hidden = !t.said;
+		text(saidText, t.said);
+		const answered = w.reply !== t.before, above = said.nextElementSibling === parts.reply;
+		if (t.said && answered !== above) {
+			if (answered) { parts.reply.before(said); scroll.scrollTop = said.offsetTop - 12; } else parts.reply.after(said);
+		}
+		showCommands();
+	}
+	async function submit() {
+		if (!worker || sending || box.disabled) return;
+		const { id, reply: before } = worker, t = talk(id), words = t.draft.trim();
+		if (!words) return;
+		sending = id; t.note = ""; t.bad = false;
+		showTalk();
+		try {
+			await on.reply(id, words);
+			Object.assign(t, { draft: "", note: SENT, said: words, before });
+			setTimeout(() => { if (t.note === SENT) { t.note = ""; showTalk(); } }, 2500);
+		} catch (e) { t.note = why(e); t.bad = true; }
+		sending = "";
+		showTalk();
+		if (!t.bad && worker?.id === id) scroll.scrollTop = said.offsetTop - 12;
+	}
+	form.addEventListener("submit", e => { e.preventDefault(); box.focus(); void submit(); });
+	box.addEventListener("input", () => {
+		if (!worker) return;
+		const t = talk(worker.id);
+		t.draft = box.value; menuOff = false;
+		if (t.bad) { t.bad = false; t.note = ""; }
+		showTalk();
+	});
+	box.addEventListener("focus", showCommands);
+	box.addEventListener("blur", showCommands);
+	form.addEventListener("keydown", e => {
+		e.stopPropagation(); // phím gõ trong ô không chạy phím tắt của app
+		if (e.isComposing || e.keyCode === 229) return;
+		const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+		if (e.key === "Escape") {
+			if (picks.length) { menuOff = true; showCommands(); } else (document.activeElement as HTMLElement).blur();
+		} else if (e.target !== box) return;
+		else if (step && picks.length) { e.preventDefault(); picked = (picked + step + picks.length) % picks.length; showCommands(); }
+		else if (e.key === "Enter" && !e.shiftKey) {
+			e.preventDefault();
+			if (picks.length) choose(picks[picked]); else void submit();
+		}
+	});
+
 	const panel = h("aside", "panel paper",
-		h("div", "top", h("p", "state", stateDot, stateName), name, h("p", "project", swatch, project), title, closeButton),
-		scroll, h("p", "foot", "Mở ở cửa sổ khác, chỉ xem"));
+		h("div", "top", h("p", "state", stateDot, stateName), name, h("div", "project", swatch, project, openSmall), title, closeButton),
+		scroll, form);
 	panel.ariaLabel = "Nhân viên đang xem";
 	panel.inert = true;
 	document.addEventListener("keydown", e => {
@@ -217,6 +345,8 @@ export function makeUi(on: UiActions): UiView {
 			text(title, w.title);
 			text(sentence, w.sentence);
 			waitBox.hidden = w.action !== "wait";
+			openSmall.hidden = openBig.hidden = !w.rscode;
+			text(waitText, w.rscode ? "Cấp quyền hay trả lời câu hỏi thì làm trong RSCode." : "Mở cửa sổ đang chạy phiên này để trả lời hoặc cấp quyền.");
 			fill(interns, w.interns, i => h("li", "", h("strong", "", i.kind), i.job));
 			// Bước mới nhất trùng với việc đang làm thì đã nằm ở câu trên rồi.
 			fill(steps, w.steps.filter((s, i) => i || s.text !== w.sentence), s => {
@@ -229,6 +359,7 @@ export function makeUi(on: UiActions): UiView {
 			parts.steps.hidden = !steps.childElementCount;
 			parts.reply.hidden = !reply.childElementCount;
 		}
+		showTalk();
 		if (fresh) scroll.scrollTop = 0;
 		times();
 	}
@@ -277,15 +408,11 @@ export function makeUi(on: UiActions): UiView {
 			for (const c of choices) c.b.ariaPressed = String(c.n === o.demo);
 			showVolume(o.volume);
 			selected = o.selected;
+			trial = o.demo !== null;
 			showChips(all, people);
 			showPanel(all.find(w => w.id === selected) ?? null, people);
 		},
-		toast(s) {
-			clearTimeout(noteTimer);
-			note.textContent = s;
-			note.classList.add("is-on");
-			noteTimer = window.setTimeout(() => note.classList.remove("is-on"), 2500 + s.length * 40);
-		},
+		toast,
 		get panelWidth() { return worker && !root.classList.contains("is-mini") ? PANEL : 0; },
 	};
 }

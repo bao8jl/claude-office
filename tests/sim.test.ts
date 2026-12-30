@@ -1,7 +1,7 @@
 // Thử văn phòng với 0, 1, 5, 12 người: không xuyên bàn, không chồng nhau, không kẹt.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Sim } from "../src/sim/sim.ts";
+import { GREET, Sim } from "../src/sim/sim.ts";
 import { makeLayout, Seating } from "../src/sim/layout.ts";
 import { Nav } from "../src/sim/nav.ts";
 import type { Action, Worker } from "../src/types.ts";
@@ -53,8 +53,7 @@ for (const n of [0, 1, 5, 12]) for (const seed of [1, 2, 3, 4, 5, 6]) {
 				const here = team.filter((_, i) => !(i === 0 && t % 120 > 80));
 				sim.update(here, t * 1000);
 			}
-			if (k === 20 * 100 || k === 20 * 300) sim.meet();
-			if (k === 20 * 200) sim.party();
+			if (n && k % 340 === 0) sim.hear(`w${(k / 340) % n}`);
 			const before = new Map([...sim.actors.values()].map(a => [a.id, { x: a.x, z: a.z }]));
 			sim.tick(dt);
 			const list = [...sim.actors.values()];
@@ -97,4 +96,27 @@ test("đổi việc quá nhanh vẫn giữ mỗi hành động 2 giây, giơ tay
 	sim.update([w], 0);
 	for (let k = 0; k < 10; k++) sim.tick(0.05);
 	assert.equal(sim.actors.get("w0")!.shown, "wait");
+});
+
+test("nhận tin thì quay ra chào rồi làm tiếp, việc đang diễn vẫn đủ 2 giây", () => {
+	const sim = new Sim(rng(3)), w = person(0, "write", 1);
+	sim.update([w], 0);
+	const a = sim.actors.get("w0")!, run = (s: number) => { for (let k = 0; k < s * 20; k++) sim.tick(0.05); };
+	run(3);
+	w.action = "read"; sim.update([w], 0); run(0.1);
+	assert.equal(a.shown, "read");
+	sim.hear("w0");
+	w.action = "command"; sim.update([w], 0); run(GREET - 0.2);
+	assert.equal(a.pose, "raise");
+	assert.ok(Math.abs(a.yaw - Math.PI / 4) < 0.01);
+	run(1);
+	assert.equal(a.shown, "read");
+	assert.equal(a.pose, "flip");
+	run(1.5);
+	assert.equal(a.shown, "command");
+	sim.hear("w0"); run(0.5);
+	w.action = "wait"; sim.update([w], 0); run(0.2);
+	assert.equal(a.shown, "wait");
+	assert.equal(a.greet, 0);
+	sim.hear("khong-co");
 });

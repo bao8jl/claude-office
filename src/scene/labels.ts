@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { Bubble, LabelView } from "../contract.ts";
 import { picture } from "./geo.ts";
 import { C } from "./palette.ts";
+import type { Tag } from "./spread.ts";
 
 const FONT = '"Be Vietnam Pro", "Segoe UI", sans-serif', NAME = `700 12.5px ${FONT}`, TEXT = `500 11.5px ${FONT}`;
 /** Lề trong ảnh chừa cho bóng đổ và viền chọn (điểm ảnh). */
@@ -145,15 +146,28 @@ function bubbleSkin(kind: Exclude<Bubble, "none">, t: number): Skin {
 	return s;
 }
 
-export function makeLabel(): LabelView {
+export interface Label extends LabelView {
+	/** Khung nhãn trên màn hình, để spread() tách các nhãn chồng nhau. */
+	tag: Tag;
+	/** Người mang nhãn đang ở điểm nào trên màn hình; gọi trước update. */
+	at(x: number, y: number, scale: number): void;
+}
+export function makeLabel(): Label {
 	const sprite = new THREE.Group(), blank = new THREE.SpriteMaterial();
 	const plaque = new THREE.Sprite(blank), bubble = new THREE.Sprite(blank);
 	sprite.add(plaque, bubble);
 	plaque.visible = bubble.visible = false;
 	let own: Skin | null = null, key = "", kind: Bubble = "none", since = NaN;
+	const tag: Tag = { x: 0, y: 0, w: 0, h: 0, off: 0, to: 0 };
 	const free = () => { own?.material.map!.dispose(); own?.material.dispose(); own = null; };
 	return {
-		sprite,
+		sprite, tag,
+		at(x, y, scale) {
+			const near = Math.min(1, FAR_NAME / scale), far = Math.min(1, FAR_BUBBLE / scale);
+			tag.x = x; tag.y = y;
+			tag.w = own ? (own.w - EDGE * 2) * near : 0;
+			tag.h = (own ? (own.h - EDGE * 2) * near : 0) + (kind === "none" ? 0 : BUBBLES[kind].h * far);
+		},
 		set(o) {
 			if (o.bubble !== kind) {
 				kind = o.bubble; since = NaN;
@@ -170,10 +184,10 @@ export function makeLabel(): LabelView {
 			plaque.material = own.material;
 		},
 		update(t, scale) {
-			const near = Math.min(scale, FAR_NAME), far = Math.min(scale, FAR_BUBBLE);
+			const near = Math.min(scale, FAR_NAME), far = Math.min(scale, FAR_BUBBLE), up = tag.off * scale / far;
 			if (own) {
 				plaque.scale.set(own.w * near, own.h * near, 1);
-				plaque.center.set(0.5, EDGE / own.h);
+				plaque.center.set(0.5, EDGE / own.h - (tag.off * scale) / (own.h * near));
 			}
 			bubble.visible = kind !== "none";
 			if (kind === "none") return;
@@ -193,7 +207,7 @@ export function makeLabel(): LabelView {
 			const w = s.w * size, h = s.h * size, below = (own ? own.h - EDGE * 2 : 0) * near / far;
 			bubble.material = s.material;
 			bubble.scale.set(w * far, h * far, 1);
-			bubble.center.set(0.5 - side / w, -(below + lift - 1) / h);
+			bubble.center.set(0.5 - side / w, -(below + lift + up - 1) / h);
 		},
 		dispose() { free(); blank.dispose(); sprite.removeFromParent(); },
 	};

@@ -1,4 +1,4 @@
-// Xem riêng giao diện: ?people=5&demo&mini&toast&select=0|wait|delegate|long
+// Xem riêng giao diện: ?people=5&demo&mini&toast&select=0|wait|delegate|long&loi&khoa (loi: gửi luôn lỗi, khoa: phiên không mở trong RSCode)
 import type { Person } from "../src/contract.ts";
 import type { Worker } from "../src/types.ts";
 import { makeDemo } from "../src/demo.ts";
@@ -14,7 +14,14 @@ let shown: number | null = q.has("demo") ? +(q.get("people") ?? 5) : null;
 const act = (name: string, then = () => {}) => (...a: unknown[]) => { console.log(name, ...a); then(); show(); };
 
 const ui = makeUi({
-	meet: act("họp"), party: act("giải lao"), home: act("nhìn cả phòng"),
+	home: act("nhìn cả phòng"),
+	async reply(id, text) {
+		console.log("gửi", id, text);
+		await new Promise(r => setTimeout(r, 1500));
+		if (q.has("loi")) throw "RSCode đang có hộp thoại mở, sếp đóng lại rồi gửi lại nhé";
+		demo.hear(id, text, Date.now());
+	},
+	async openIn(id) { console.log("mở", id); if (q.has("loi")) throw "Không tìm thấy cửa sổ RSCode"; },
 	select(id) { selected = id; act("chọn")(id); },
 	mini(on) { mini = on; act("cửa sổ nhỏ")(on); },
 	demo(n) { shown = n; demo = makeDemo(n ?? 0); people.clear(); act("xem thử")(n); },
@@ -23,6 +30,7 @@ const ui = makeUi({
 function show() {
 	const workers: Worker[] = demo.tick(Date.now());
 	for (const w of workers) if (!people.has(w.id)) people.set(w.id, { name: NAMES[people.size % NAMES.length], seed: people.size });
+	if (q.has("khoa")) for (const w of workers) w.rscode = false;
 	if (select === "long" && workers[0]) workers[0].reply = LONG;
 	ui.show({ workers, stats: { done: 0, workMs: 0, atLeast: false, best: "", bestMs: 0 }, visible: true }, people, { selected, demo: shown, mini, volume });
 	return workers;
@@ -30,6 +38,6 @@ function show() {
 const first = show();
 if (select) selected = (first.find(w => w.action === select) ?? first[+select || 0])?.id ?? null;
 show();
-if (q.has("toast")) ui.toast("Mọi người đang ra phòng họp.");
+if (q.has("toast")) ui.toast("Không lưu được cài đặt.");
 setInterval(show, 1000);
 Object.assign(window, { ui });

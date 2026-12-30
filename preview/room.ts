@@ -1,4 +1,4 @@
-// Xem riêng căn phòng: ?gio=21.5&nguoi=6&x=12&z=7&xa=60&man=1&hop=12&rong=0
+// Xem riêng căn phòng: ?gio=21.5&nguoi=6&x=12&z=7&xa=60&man=1
 import "@fontsource/be-vietnam-pro/500.css";
 import "@fontsource/be-vietnam-pro/700.css";
 import * as THREE from "three";
@@ -23,8 +23,6 @@ const PROJECTS = ["tiem-banh", "so-tay-tu-vung", "ban-do-quan-ca-phe", "Trò ch�
 const SHOW: Record<string, ScreenKind> = { write: "code", command: "terminal", web: "globe", read: "page", think: "dots", error: "error", wait: "alert", delegate: "talk", idle: "idle" };
 const workers: Worker[] = Array.from({ length: people }, (_, i) => ({ id: `w${i}`, pid: i, title: "", cwd: "", project: PROJECTS[Math.floor(i / 2) % PROJECTS.length], action: ACTIONS[i % 9], sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true }));
 sim.update(workers, Date.now());
-const names = ["Bông", "Tí", "Mây", "Đậu", "Khoai", "Sữa", "Mận", "Gạo", "Cốm", "Sen", "Bơ", "Na"], say = ["Đang sửa file gio-hang.ts", "Đang chạy kiểm tra", "Đang tìm trên mạng: cách làm lịch đặt hàng", "Đang chờ sếp trả lời câu hỏi"];
-if (q.has("hop")) room.board(Array.from({ length: num("hop", 6) }, (_, i) => ({ name: names[i % 12], text: say[i % 4], color: projectColor(PROJECTS[i % 5]) })));
 room.stats({ done: "12 việc", hours: "Hơn 6 giờ 42 phút", best: "Khoai" });
 
 const camera = new THREE.PerspectiveCamera(22, innerWidth / innerHeight, 5, 220), body = new THREE.CapsuleGeometry(0.24, 0.7, 4, 12), head = new THREE.SphereGeometry(0.3, 16, 12);

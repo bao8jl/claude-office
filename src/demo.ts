@@ -26,6 +26,13 @@ const INTERNS = [
 	{ kind: "Explore", job: "Tìm mọi chỗ dùng giỏ hàng" }, { kind: "general-purpose", job: "Viết kiểm tra cho phần giờ giấc" },
 	{ kind: "Plan", job: "Lên các bước dọn mã cũ" }, { kind: "general-purpose", job: "Soát lại chữ trên màn hình" },
 ];
+const ANSWERS = [
+	"Dạ sếp, em ghi vào sổ rồi. Sổ để đâu thì em đang tìm.",
+	"Rõ thưa sếp! Pha xong ly cà phê này là em làm **liền**.",
+	"Em làm xong từ hôm qua rồi, tại sếp chưa hỏi thôi.",
+	"Sếp nói chí phải. Em xin phép gật đầu thêm lần nữa.",
+	"Việc này dễ, khó là con mèo đang nằm trên bàn phím của em.",
+];
 // Cả phòng rút chung một xấp bài, nên trạng thái hiếm vẫn chắc chắn tới lượt.
 const DECK: Action[] = ["think", "think", "read", "read", "read", "write", "write", "write", "write", "command", "command", "web", "delegate", "delegate", "wait", "error", "idle", "idle", "idle", "unknown"];
 const OPENING: Action[] = ["write", "idle", "delegate", "wait", "read"];
@@ -34,15 +41,21 @@ const MIN = 60_000;
 const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 const between = (a: number, b: number) => a + Math.random() * (b - a);
 
-export function makeDemo(people: number): DemoView {
-	const staff: { w: Worker; until: number }[] = [];
+interface Staff { w: Worker; until: number; answer?: string }
+export interface Demo extends DemoView {
+	/** Sếp nhắn cho nhân viên giả: đọc tin một lúc rồi trả lời cho vui. */
+	hear(id: string, text: string, nowMs: number): void;
+}
+
+export function makeDemo(people: number): Demo {
+	const staff: Staff[] = [];
 	let deck: Action[] = [], born = 0, interns = 0, leaveAt = 0, arriveAt = 0;
 
 	const draw = (not: Action): Action => {
 		if (!deck.some(a => a !== not)) deck = deck.concat(DECK.map(a => ({ a, k: Math.random() })).sort((x, y) => x.k - y.k).map(x => x.a));
 		return deck.splice(deck.findIndex(a => a !== not), 1)[0];
 	};
-	const act = (s: { w: Worker; until: number }, action: Action, now: number) => {
+	const act = (s: Staff, action: Action, now: number) => {
 		const { w } = s, job = JOBS[(Number(w.id.slice(5)) - 1) % JOBS.length];
 		w.sentence = pick(SAY[action]).replace("*", pick(job.files));
 		if (action === "idle") { w.idleSince = now; w.since = 0; w.reply = job.reply; }
@@ -62,7 +75,7 @@ export function makeDemo(people: number): DemoView {
 			since: first ? now - ago : 0, idleSince: 0, steps: [], reply: first ? job.reply : "", interns: [], rscode: true,
 		};
 		if (first) w.steps = [0.2, 0.5, 0.9].map((k, i) => ({ at: now - ago * k, text: `Đang ${["sửa", "đọc", "xem"][i]} file ${job.files[i % job.files.length]}` }));
-		const s = { w, until: 0 };
+		const s: Staff = { w, until: 0 };
 		act(s, first ?? "think", now);
 		// Đủ lâu để có người ngủ gật ngay từ đầu.
 		if (first === "idle") {
@@ -73,12 +86,24 @@ export function makeDemo(people: number): DemoView {
 	};
 
 	return {
+		hear(id, text, now) {
+			const s = staff.find(o => o.w.id === id);
+			if (!s) return;
+			act(s, "think", now);
+			s.w.sentence = "Đang đọc tin của sếp";
+			s.w.steps[0] = { at: now, text: s.w.sentence };
+			s.answer = text.startsWith("/") ? `Lệnh \`${text.split(/\s/)[0].replaceAll("`", "")}\` nghe oai quá, mà em là nhân viên giả nên chỉ biết vỗ tay.` : pick(ANSWERS);
+			s.until = now + 4_000;
+		},
 		tick(now) {
 			if (!leaveAt) {
 				for (let i = 0; i < people; i++) hire(now, OPENING[i] ?? draw("unknown"));
 				leaveAt = now + between(50_000, 80_000);
 			}
-			for (const s of staff) if (now >= s.until) act(s, draw(s.w.action), now);
+			for (const s of staff) if (now >= s.until) {
+				act(s, s.answer ? "idle" : draw(s.w.action), now);
+				if (s.answer) { s.w.reply = s.answer; s.answer = undefined; }
+			}
 			if (staff.length && !arriveAt && now >= leaveAt) {
 				staff.splice(Math.floor(Math.random() * staff.length), 1);
 				arriveAt = now + between(8_000, 15_000);

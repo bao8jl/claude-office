@@ -5,7 +5,7 @@ import { Nav, type P } from "./nav.ts";
 
 export type Pose =
 	| "walk" | "stand" | "rest" | "think" | "flip" | "shelf" | "type" | "watch" | "globe" | "phone" | "raise" | "panic" | "stretch"
-	| "drink" | "brew" | "fill" | "sofa" | "chat" | "gaze" | "pet" | "sleep" | "nap" | "listen" | "dance" | "pack" | "puzzled";
+	| "drink" | "brew" | "fill" | "sofa" | "chat" | "gaze" | "pet" | "sleep" | "nap" | "listen" | "pack" | "puzzled";
 export type Role = "worker" | "intern";
 type Mode = "walk" | "sitting" | "at" | "rising";
 
@@ -16,14 +16,18 @@ export interface Actor {
 	/** Hành động đang diễn; giữ tối thiểu HOLD giây để mắt theo kịp. */
 	shown: Action | "done" | "leave"; shownAt: number; next: Action | "leave";
 	spot: Spot | null; path: P[]; leaving: boolean; gone: boolean; carry: boolean;
+	/** Còn bao nhiêu giây quay ra chào sau khi nhận tin của sếp. */
+	greet: number;
 	idleAt: number; plan: { spot: string; pose: Pose; until: number } | null;
 	stuck: number; tries: number; ghost: number; best: number; moved: number; slide: number; edge: P; born: number;
 }
 export interface Cat { x: number; z: number; yaw: number; pose: "walk" | "sit" | "sleep" | "groom"; path: P[]; until: number; petter: string | null }
 export type SimEvent = { kind: "wait" | "done" | "error" | "brew" | "door" | "purr"; id: string };
 
-export const HOLD = 2, SPEED = 2.1, NAP_AFTER = 480;
+export const HOLD = 2, GREET = 2.2, SPEED = 2.1, NAP_AFTER = 480;
 const FINISH = 3.6;
+/** Hướng từ phòng nhìn về camera (xem view.ts). */
+const CAMERA = Math.PI / 4;
 /** Động tác chậm: vẽ thưa hơn vẫn mượt, đỡ tốn máy. */
 const CALM = new Set<Pose>(["sleep", "nap", "rest", "gaze", "sofa", "drink", "watch", "think", "flip", "shelf", "globe", "brew", "fill", "puzzled", "chat", "pet", "listen", "stand"]);
 
@@ -42,8 +46,6 @@ export class Sim {
 	actors = new Map<string, Actor>();
 	cat: Cat = { x: CAT_BED.x, z: CAT_BED.z, yaw: 2, pose: "sleep", path: [], until: 6, petter: null };
 	events: SimEvent[] = [];
-	meetingUntil = -99;
-	partyUntil = 0;
 	/** Tăng mỗi lần mặt bằng hay khu dự án đổi, để phần vẽ dựng lại phòng. */
 	version = 0;
 	rand: () => number;
@@ -64,7 +66,7 @@ export class Sim {
 		const waiting = [...this.actors.values()].filter(a => a.x < -0.3).length;
 		const a: Actor = {
 			id, role, parent, x: -0.7 - (waiting % 3) * 0.55, z: DOOR.z + ((waiting % 2) - 0.5) * 0.4, y: 0, yaw: Math.PI / 2, pose: "stand", mode: "at",
-			shown: "idle", shownAt: this.t, next: "idle", spot: null, path: [], leaving: false, gone: false, carry: false,
+			shown: "idle", shownAt: this.t, next: "idle", spot: null, path: [], leaving: false, gone: false, carry: false, greet: 0,
 			idleAt: this.t, plan: null, stuck: 0, tries: 0, ghost: 0, best: Infinity, moved: 0, slide: 0, edge: { x: 0, z: 0 }, born: this.t,
 		};
 		this.actors.set(id, a);
@@ -120,8 +122,11 @@ export class Sim {
 		if (changed) this.version++;
 	}
 
-	meet() { this.meetingUntil = this.t + 44; this.partyUntil = 0; }
-	party() { this.partyUntil = this.t + 40; this.meetingUntil = -99; }
+	/** Tin của sếp vừa tới tay người này. */
+	hear(id: string) {
+		const a = this.actors.get(id);
+		if (a && !a.leaving) a.greet = GREET;
+	}
 
 	private holder(id: string, but?: Actor): Actor | undefined {
 		for (const a of this.actors.values()) if (a !== but && (a.spot?.id === id || a.plan?.spot === id)) return a;
@@ -168,15 +173,11 @@ export class Sim {
 	private want(a: Actor): { spot: Spot | null; pose: Pose } {
 		const at = (id: string) => this.layout.spots.get(id) ?? null;
 		if (a.leaving) return { spot: null, pose: "stand" };
-		// Đi họp và tan họp lệch nhau vài giây cho khỏi chen cửa.
-		const late = ((a.born * 31 + (this.seats.of(a.id) ?? 0) * 1.7) % 6);
-		const meeting = this.t > this.meetingUntil - 44 + late && this.t < this.meetingUntil + late;
-		if (a.role === "intern" || meeting) {
+		if (a.role === "intern") {
 			const here = a.spot && (a.spot.kind === "meet" || a.spot.kind === "meetstand") ? a.spot : null;
 			const s = here ?? this.freeSpot("meet", a) ?? this.freeSpot("meetstand", a);
-			const wave = Math.floor(this.t / 5 + a.born * 7) % 3;
-			if (s) return { spot: s, pose: a.shown === "wait" ? "raise" : meeting ? (wave === 0 ? "chat" : "listen") : s.kind === "meet" ? (wave === 0 ? "flip" : "type") : "listen" };
-			if (a.role === "intern") return { spot: null, pose: "stand" };
+			if (!s) return { spot: null, pose: "stand" };
+			return { spot: s, pose: s.kind === "meetstand" ? "listen" : Math.floor(this.t / 5 + a.born * 7) % 3 === 0 ? "flip" : "type" };
 		}
 		const cell = this.seats.of(a.id) ?? 0, desk = at(`desk${cell}`)!;
 		switch (a.shown) {
@@ -193,10 +194,6 @@ export class Sim {
 			case "error": return { spot: desk, pose: "panic" };
 			case "done": return { spot: desk, pose: "stretch" };
 			case "unknown": return { spot: desk, pose: "puzzled" };
-		}
-		if (this.t < this.partyUntil) {
-			const s = a.spot?.kind === "party" ? a.spot : this.freeSpot("party", a);
-			if (s) return { spot: s, pose: "dance" };
 		}
 		if (!a.plan || this.t > a.plan.until) {
 			if (a.plan?.pose === "pet" && this.cat.petter === a.id) this.cat.petter = null;
@@ -263,7 +260,7 @@ export class Sim {
 			const tight = (x: number, z: number) => [...this.actors.values()].some(o => {
 				if (o === a || o.y > 0.1 || o.gone) return false;
 				const was = Math.hypot(o.x - a.x, o.z - a.z), now = Math.hypot(o.x - x, o.z - z);
-				return now < 0.46 && now < was;
+				return now < (Math.min(a.x, o.x) < 0.6 ? 0.46 : 0.62) && now < was; // cửa ra vào hẹp nên đứng sát hơn được
 			});
 			if (tight(nx, nz)) {
 				const rx = a.x - (dz / d) * s, rz = a.z + (dx / d) * s, lx = a.x + (dz / d) * s, lz = a.z - (dx / d) * s;
@@ -293,13 +290,13 @@ export class Sim {
 			const held = this.t - a.shownAt;
 			if (a.next !== a.shown) {
 				const urgent = a.next === "wait" || a.next === "leave";
-				const min = a.shown === "done" ? FINISH : urgent ? 0.4 : HOLD;
-				if (held >= min) {
+				const min = a.shown === "done" ? FINISH : urgent ? (a.greet > 0 ? 0 : 0.4) : HOLD;
+				if (held >= min && (a.greet <= 0 || urgent)) {
 					const finished = a.next === "idle" && a.shown !== "idle" && a.shown !== "done" && a.shown !== "unknown" && a.role === "worker";
 					const to = finished ? "done" : a.next;
 					if (to === "wait" || to === "error" || to === "done") this.events.push({ kind: to, id: a.id });
 					if (this.cat.petter === a.id) this.cat.petter = null;
-					a.shown = to; a.shownAt = this.t; a.plan = null;
+					a.shown = to; a.shownAt = this.t; a.plan = null; a.greet = 0;
 				}
 			}
 			this.act(a, dt);
@@ -327,6 +324,13 @@ export class Sim {
 			a.slide = Math.max(0, a.slide - dt / 0.55);
 			this.seatPos(a);
 			if (a.slide === 0) { a.y = 0; a.mode = "at"; a.spot = null; }
+			return;
+		}
+		if (a.greet > 0 && a.mode !== "sitting" && !a.leaving) {
+			// Đang giơ tay chờ thì gật đầu, còn lại vẫy; việc đang diễn được tính giờ lại sau khi chào.
+			a.greet -= dt; a.shownAt += dt;
+			a.pose = a.shown === "wait" ? "listen" : "raise";
+			a.yaw = turn(a.yaw, CAMERA, 1 - Math.exp(-7 * dt));
 			return;
 		}
 		const want = this.want(a);
@@ -382,8 +386,9 @@ export class Sim {
 			const a = list[i], b = list[j];
 			if (a.y > 0.1 || b.y > 0.1 || a.gone || b.gone) continue;
 			const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
-			if (d >= 0.5) continue;
-			const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0, push = Math.min(0.04, (0.5 - d) / 2);
+			const far = Math.min(a.x, b.x) < 0.6 ? 0.5 : 0.76;
+			if (d >= far) continue;
+			const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0, push = Math.min(0.03, (far - d) / 3);
 			const move = (p: Actor, k: number) => { if (p.mode === "walk" && this.nav.ok(p.x + ux * k, p.z + uz * k)) { p.x += ux * k; p.z += uz * k; } };
 			move(a, -push * 1.2); move(b, push);
 		}

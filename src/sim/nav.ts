@@ -54,9 +54,10 @@ export class Nav {
 		const s = this.nearest(from.x, from.z), g = this.nearest(to.x, to.z);
 		if (s < 0 || g < 0) return null;
 		const cost = new Map<number, number>();
-		for (const p of crowd) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+		for (const p of crowd) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
 			const c = this.cell(p.x + dx * C, p.z + dz * C);
-			if (c >= 0) cost.set(c, 6);
+			// Đầu to 0,74 nên phải chừa ngần ấy; hết lối rộng thì vẫn lách sát được, chỉ tốn hơn.
+			if (c >= 0) cost.set(c, Math.max(cost.get(c) ?? 0, Math.max(Math.abs(dx), Math.abs(dz)) > 2 ? 2 : 6));
 		}
 		const goal = this.center(g), dist = new Float32Array(this.free.length).fill(Infinity), back = new Int32Array(this.free.length).fill(-1);
 		const heap: [number, number][] = [[0, s]];

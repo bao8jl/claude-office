@@ -1,13 +1,17 @@
 // Mèo mướp cam: một lưới có xương. Thân là ba khối tròn xếp chuỗi nên đi, ngồi hay cuộn tròn chỉ là đổi chỗ các khối.
 import * as THREE from "three";
 import type { CatView } from "../contract.ts";
+import { CAT_BED } from "../sim/layout.ts";
 import type { Cat } from "../sim/sim.ts";
 import { PAINT, Parts } from "./geo.ts";
 import { FLESH_SHADOW, lump } from "./person.ts";
+import { Spring, Swivel } from "./spring.ts";
 
-const { sin, cos, max, PI, exp, hypot } = Math;
+const { sin, cos, max, min, PI, exp, hypot } = Math;
 const FUR = "#ee9a4d", STRIPE = "#c96a2b", MILK = "#fff1dd", PINK = "#ee9a94", INK = "#33242b";
 const LEG = 0.17, TAIL_SEG = 0.1, CYCLE = 0.5;
+/** Nhảy vào ổ: nhún lấy đà rồi mới bay, tính bằng giây. */
+const CROUCH = 0.18, FLY = 0.36, CUSHION = 0.05, RIM = 0.2;
 // Mỗi xương 7 số: x, y, z, cúi, quay, nghiêng, cỡ. Đuôi 4 khúc tính nối tiếp từ mông theo 4 số cuối.
 const RUMP = 0, BELLY = 1, CHEST = 2, HEAD = 3, LEGS = 4, EYES = 8, TAIL = 9, LIDS = 13, BONES = 14;
 const TAIL_P = 56, TAIL_PC = 57, TAIL_Y = 58, TAIL_YC = 59, SHUT = 60, COUNT = 61;
@@ -104,22 +108,45 @@ export function makeCat(): CatView {
 	mesh.castShadow = mesh.receiveShadow = true;
 	mesh.customDepthMaterial = FLESH_SHADOW;
 	const T = new Float32Array(COUNT), mid = new Float32Array(COUNT), cur = new Float32Array(COUNT), O = new Float32Array(COUNT), weight = [0, 0, 0, 0];
-	let fresh = true, gait = 0, px = 0, pz = 0, blinkAt = 2;
+	let leap = 0;
+	const px = new Spring(), pz = new Spring(), turn = new Swivel(), squash = new Spring(), drag = Array.from({ length: 4 }, () => new Swivel());
+	let fresh = true, gait = 0, blinkAt = 2, inBed = false, hop = -1, fx = 0, fz = 0;
 
 	return {
 		root,
 		update(c, t, dt) {
-			if (!fresh) gait += Math.min(0.2, hypot(c.x - px, c.z - pz)) / CYCLE;
-			px = c.x; pz = c.z;
-			root.position.set(c.x, 0, c.z);
-			root.rotation.y = c.yaw;
+			fresh ||= hypot(c.x - px.x, c.z - pz.x) > 1.5;
+			const near = hypot(c.x - CAT_BED.x, c.z - CAT_BED.z), bed = c.pose === "sleep" && near < 1.3 && (!c.petter || near < 0.4), ox = px.x, oz = pz.x;
+			if (fresh) { px.set(c.x); pz.set(c.z); turn.set(c.yaw); squash.set(0); inBed = bed; hop = -1; }
+			else { px.to(c.x, 12, 1, dt); pz.to(c.z, 12, 1, dt); }
+			if (hop < 0 && bed !== inBed) { hop = 0; fx = root.position.x; fz = root.position.z; inBed = bed; }
+			// Đang nằm trong ổ thì chỗ của mèo là giữa ổ, không phải chỗ bộ não dừng chân cạnh ổ.
+			const tx = inBed ? CAT_BED.x : px.x, tz = inBed ? CAT_BED.z : pz.x, floor = inBed ? CUSHION : 0;
+			if (!fresh) turn.to(hop >= 0 && hypot(tx - fx, tz - fz) > 0.2 ? Math.atan2(tx - fx, tz - fz) : c.yaw, hop >= 0 ? 14 : 8, 1, dt);
+			let air = 0, dip = 0;
+			if (hop >= 0) {
+				hop += dt;
+				const u = min(1, max(0, (hop - CROUCH) / FLY));
+				dip = u > 0 ? 0 : sin(min(1, hop / CROUCH) * PI / 2);
+				air = u > 0 && u < 1 ? 1 : 0;
+				root.position.set(fx + (tx - fx) * u, CUSHION * u + 4 * 0.26 * u * (1 - u), fz + (tz - fz) * u);
+				if (u === 1) { hop = -1; squash.v = 3.2; }
+			} else {
+				root.position.set(tx, floor, tz);
+				if (!inBed) gait += min(0.2, hypot(px.x - ox, pz.x - oz)) / CYCLE;
+			}
+			// Đáp xuống thì bẹp ra rồi nảy lại.
+			const flat = min(0.3, max(-0.15, squash.to(0, 20, 0.35, dt) + dip * 0.16));
+			root.scale.set(1 + flat * 0.45, 1 - flat, 1 + flat * 0.45);
+			root.rotation.y = turn.x;
+			const show = hop >= 0 ? "walk" : c.petter && c.pose === "sleep" ? "sit" : c.pose;
 			T.fill(0);
-			SETS[c.pose](T, t);
+			SETS[show](T, t);
 			const f = fresh ? 1 : 1 - exp(-11 * dt), g = fresh ? 1 : 1 - exp(-6 * dt);
 			for (let i = 0; i < COUNT; i++) { mid[i] += (T[i] - mid[i]) * f; cur[i] += (mid[i] - cur[i]) * f; }
-			for (let i = 0; i < 4; i++) weight[i] += ((NAMES[i] === c.pose ? 1 : 0) - weight[i]) * g;
-			fresh = false;
+			for (let i = 0; i < 4; i++) weight[i] += ((NAMES[i] === show ? 1 : 0) - weight[i]) * g;
 			O.set(cur);
+			leap += (air - leap) * (1 - exp(-20 * dt));
 			const [walk, sit, groom, sleep] = weight, calm = sit + groom;
 			for (let i = 0; i < 4; i++) {
 				// Chân chéo nhau cùng bước; nửa chu kỳ chạm đất lùi đúng quãng đường đi.
@@ -127,6 +154,10 @@ export function makeCat(): CatView {
 				const z = p < 0.5 ? A * (1 - 4 * p) : -A * cos((p * 2 - 1) * PI), up = p < 0.5 ? 0 : sin((p * 2 - 1) * PI);
 				O[k + 2] += walk * z * 0.35; O[k + 3] -= walk * Math.asin(z * 0.65 / LEG); O[k + 1] += walk * 0.035 * up;
 			}
+			for (let i = 0; i < 4; i++) O[(LEGS + i) * 7 + 3] += leap * (i < 2 ? -0.95 : 0.9);
+			// Vào cua: đầu đi trước, mông theo sau.
+			const bend = min(0.45, max(-0.45, turn.v * 0.08)) * walk;
+			O[RUMP * 7] += 0.165 * bend; O[RUMP * 7 + 4] -= bend; O[BELLY * 7 + 4] -= bend * 0.5; O[HEAD * 7 + 4] += bend * 0.8; O[(LEGS + 2) * 7] += 0.19 * bend; O[(LEGS + 3) * 7] += 0.19 * bend;
 			const s = sin(gait * 4 * PI) * walk, sway = sin(gait * 2 * PI) * walk, breath = sin(t * 1.5);
 			O[RUMP * 7 + 1] += 0.007 * s; O[CHEST * 7 + 1] -= 0.007 * s; O[HEAD * 7 + 1] -= 0.006 * s; O[RUMP * 7 + 4] += 0.1 * sway; O[CHEST * 7 + 4] -= 0.1 * sway;
 			O[BELLY * 7 + 6] += sleep * 0.045 * breath + calm * 0.015 * sin(t * 2.4); O[RUMP * 7 + 6] += sleep * 0.025 * breath; O[CHEST * 7 + 6] += sleep * 0.02 * breath; O[HEAD * 7 + 1] += sleep * 0.004 * breath;
@@ -157,11 +188,16 @@ export function makeCat(): CatView {
 			for (let i = 0; i < 4; i++) {
 				const seg = bones[TAIL + i];
 				seg.position.copy(V);
-				seg.quaternion.copy(Q.setFromEuler(E.set(-pitch, yaw, 0)));
+				// Mỗi khúc đuôi theo hướng của mình trong phòng, khúc càng xa mông càng trễ.
+				const lag = drag[i];
+				if (fresh) lag.set(turn.x + yaw); else lag.to(turn.x + yaw, 15 - i * 3, 0.45, dt);
+				seg.quaternion.copy(Q.setFromEuler(E.set(-pitch, lag.x - turn.x, 0)));
 				V.add(E_TAIL.set(0, 0, -TAIL_SEG).applyQuaternion(Q));
-				V.y = max(V.y, 0.04);
+				// Nằm trong ổ thì đuôi vắt lên thành ổ.
+				V.y = max(V.y, inBed && hop < 0 && i > 0 ? RIM : 0.04);
 				pitch += O[TAIL_PC]; yaw += O[TAIL_YC];
 			}
+			fresh = false;
 		},
 	};
 }

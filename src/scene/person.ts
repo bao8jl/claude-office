@@ -6,10 +6,11 @@ import type { PersonView } from "../contract.ts";
 import type { Actor, Pose } from "../sim/sim.ts";
 import { PAINT, Parts, type At } from "./geo.ts";
 import { C } from "./palette.ts";
+import { Dangle, Spring, Swivel, wrap } from "./spring.ts";
 
 const { sin, cos, abs, min, max, PI, exp, sign } = Math;
 const SMALL = 0.72, HIP = 0.77, WAIST = 0.04, SHOULDER_X = 0.235, SHOULDER_Y = 0.44, NECK = 0.55, HEAD_Y = 0.3;
-const UPPER = 0.3, LOWER = 0.32, THIGH = 0.36, SHIN = 0.34, ANKLE = 0.075, STRIDE = 1.2;
+const UPPER = 0.3, LOWER = 0.32, THIGH = 0.36, SHIN = 0.34, ANKLE = 0.075, STRIDE = 1.2, PACE = 2.1;
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const smooth = (x: number) => { x = min(1, max(0, x)); return x * x * (3 - 2 * x); };
 const frac = (x: number) => x - Math.floor(x);
@@ -66,7 +67,9 @@ const line = (az: number, keys: number[][]) => {
 	return keys.at(-1)![1];
 };
 
-const HIPS = 0, TORSO = 1, SKULL = 2, EYES = 3, MOUTH_B = 4, ARM_L = 5, ARM_R = 7, LEG_L = 9, LEG_R = 11, FOOT_L = 13, FOOT_R = 14, TAIL = 15, SKIRT = 16, GLINT = 17, BONES = 18;
+const HIPS = 0, TORSO = 1, SKULL = 2, EYES = 3, MOUTH_B = 4, ARM_L = 5, ARM_R = 7, LEG_L = 9, LEG_R = 11, FOOT_L = 13, FOOT_R = 14, TAIL = 15, SKIRT = 16, GLINT = 17, TIP = 18, HANG = 19, FRONT = 20, BACK = 21, HAT = 22, BONES = 23;
+/** Chỗ dây thẻ, khăn rằn treo xuống, tính trong thân. */
+const COLLAR = { y: 0.5, z: 0.13 };
 const EYE_EL = -0.1, MOUTH_EL = -0.42;
 const EYE_Y = onHead(0.37, EYE_EL).y!, MOUTH_AT = onHead(0, MOUTH_EL, 0.008);
 
@@ -76,6 +79,8 @@ const SKINS = ["#ffdcc2", "#f8c9a4", "#eab58c", "#d29a6e", "#a9714b", "#7c5038"]
 const HAIRS = ["#3a2a2a", "#5a3a2b", "#8a5636", "#b9773f", "#e0ad5c", "#c9563c", "#2d2f45", "#8b8791", "#a45f7c"];
 const SHIRTS = ["#d97757", "#4f9d9a", "#eeb24c", "#8a78c9", "#7fae6b", "#e58a96", "#5b8fd1", "#fff1dc", "#c65a5a", "#5f7f8f"];
 const PANTS = ["#4a5878", "#6b5a4e", "#3f3a4a", "#8c7457", "#5b6b5a", "#a98a66", "#74586e"];
+/** Lá nón và vành nón. */
+const STRAW = "#edd6a4", STRAW_DARK = "#dfb878";
 const SHOES = ["#fff3e2", "#5a3f35", "#c95f4a", "#3d3a4b", "#e3b45c"];
 
 /** mulberry32: cùng seed luôn ra cùng một người. */
@@ -90,14 +95,14 @@ function dice(seed: number) {
 }
 const tint = (c: THREE.ColorRepresentation, to: THREE.ColorRepresentation, k: number) => new THREE.Color(c).lerp(new THREE.Color(to), k);
 
-function buildHair(b: Parts, style: number, hair: string, accent: string, skin: string) {
+function buildHair(b: Parts, style: number, hair: string, accent: string, skin: string, hat: boolean) {
 	const deep = tint(hair, "#1a1016", 0.25), on = (g: THREE.BufferGeometry, c: THREE.ColorRepresentation, at: At = {}) => b.add(g, c, at, SKULL);
 	const tail = (g: THREE.BufferGeometry, c: THREE.ColorRepresentation, at: At = {}) => b.add(g, c, at, TAIL);
 	const nape = [[0, 0.5], [0.85, 0.4], [1.25, -0.12], [1.75, -0.25], [2.3, -0.7], [PI, -0.75]];
 	const sweep = (az: number) => (abs(az) < 1 ? 0.13 * sin(az * 1.6 + 0.5) : 0.1 * sign(az) * max(0, 1.6 - abs(az)));
 	switch (style) {
 		case 0: // ngắn, rẽ ngôi, mái hất sang bên
-			on(cap(az => line(az, nape) - sweep(az), (az, el) => 0.05 + 0.035 * smooth(el) * (1 + 0.6 * sin(az + 0.6))), hair);
+			on(cap(az => line(az, nape) - sweep(az), (az, el) => 0.05 + (hat ? -0.02 : 0.035) * smooth(el) * (1 + 0.6 * sin(az + 0.6))), hair);
 			break;
 		case 1: // búi cao
 			on(cap(az => line(az, [[0, 0.62], [0.9, 0.42], [1.3, 0.02], [1.8, -0.2], [PI, -0.6]]), () => 0.045), hair);
@@ -107,8 +112,8 @@ function buildHair(b: Parts, style: number, hair: string, accent: string, skin: 
 		case 2: // đuôi ngựa, mái lưa thưa
 			on(cap(az => line(az, nape) - sweep(-az) * 0.9 - 0.03 * cos(az * 9), () => 0.05), hair);
 			on(new THREE.TorusGeometry(0.062, 0.026, 8, 16), accent, { y: HEAD_Y + 0.16, z: -0.37, rx: 0.5 });
-			tail(lump(0.095, 0.2, 0.085, 2.1, 14, 0.25), hair, { y: -0.17, z: -0.07, rx: 0.16 });
-			tail(lump(0.055, 0.1, 0.05, 2, 10), hair, { y: -0.35, z: -0.06, rx: -0.25 });
+			tail(lump(0.095, 0.2, 0.085, 2.1, 14, 0.25), hair, { y: -0.17 });
+			b.add(lump(0.058, 0.115, 0.052, 2, 10), hair, { y: -0.05 }, TIP);
 			break;
 		case 3: // tóc ngang vai, mái bằng
 			on(cap(az => line(az, [[0, 0.24], [0.7, 0.24], [0.92, -0.2], [1.1, -0.95], [PI, -1.0]]) + 0.02 * cos(az * 14), (az, el) => 0.06 + 0.05 * smooth(-el * 1.4) + 0.012 * cos(az * 14) * smooth(1 - el), 56), hair);
@@ -138,7 +143,7 @@ function buildHair(b: Parts, style: number, hair: string, accent: string, skin: 
 			break;
 		case 8: // tóc dài xõa lưng
 			on(cap(az => line(az, [[0, 0.56], [0.55, 0.42], [0.95, -0.1], [1.2, -0.9], [PI, -1.05]]) - sweep(az) * 0.7, (_, el) => 0.055 + 0.03 * smooth(-el)), hair);
-			on(lump(0.3, 0.3, 0.105, 2.6, 18, 0.06), hair, { y: 0.09, z: -0.225, rx: 0.1 });
+			tail(lump(0.3, 0.3, 0.105, 2.6, 18, 0.06), hair, { y: -0.12 });
 			break;
 		case 9: // hai búi hai bên
 			on(cap(az => line(az, [[0, 0.3], [0.65, 0.3], [0.95, 0], [1.3, -0.1], [1.9, -0.3], [PI, -0.6]]) + 0.025 * cos(az * 11), () => 0.05, 56), hair);
@@ -160,11 +165,25 @@ function buildHair(b: Parts, style: number, hair: string, accent: string, skin: 
 	if (style === 5) b.ball(0.03, tint(skin, "#ffffff", 0.35), { ...onHead(0.5, 0.95, -0.018), sz: 0.6 }, SKULL, 8);
 }
 
+/** Bông tia Claude nhỏ xíu cho thẻ và áo: bốn thanh bắt chéo. */
+const spark = (b: Parts, r: number, color: THREE.ColorRepresentation, at: At, bone: number) => {
+	for (let i = 0; i < 4; i++) b.add(new THREE.BoxGeometry(r * 0.26, r * (i % 2 ? 1.7 : 2), 0.008).rotateZ(i * PI / 4), color, at, bone);
+};
+/** Vạt áo xẻ tà: tấm mỏng có hai mặt, cong theo hông, gốc ở giữa hông; `s` là 1 cho vạt trước, -1 cho vạt sau. */
+const flap = (s: number, long: number, wide: number) => sheet(20, 5, (u, v) => {
+	const th = u * 2 * PI, x = mix(wide, wide + 0.035, v) * sin(th), y = mix(0.07, -long, v);
+	return { x, y, z: s * (v ? mix(0.17, 0.184, v) : 0.13) * Math.sqrt(1 - (x / 0.29) ** 2) + (v > 0.9 ? 0 : 0.012) * cos(th) };
+});
+
 function build(seed: number, small: boolean, given?: string) {
 	const r = dice(seed), pick = <T>(list: T[]) => list[Math.floor(r() * list.length)];
 	const style = pick(STYLES), skin = pick(SKINS), hair = style === 5 ? pick(HAIRS.slice(0, 8)) : pick(HAIRS), shirt = given ?? pick(SHIRTS);
-	const kind = small ? 0 : Math.floor(r() * 5), pants = pick(PANTS), shoe = pick(SHOES), accent = pick(SHIRTS.filter(c => c !== shirt && c !== hair));
-	const skirt = [1, 2, 3, 8, 9].includes(style) && r() < 0.5, glasses = r() < 0.32, phones = !glasses && ![1, 4, 6, 9, 10].includes(style) && r() < 0.35;
+	// Quần áo Việt bốc bằng xúc xắc riêng, để người cũ giữ nguyên mặt, tóc và màu áo.
+	const d = dice(seed + 4321), viet = small ? 1 : d(), old = small ? 0 : Math.floor(r() * 5), kind = viet < 0.2 ? 5 : viet < 0.4 ? 6 : old;
+	const worn = pick(PANTS), pants = kind === 5 ? PANTS[2] : kind === 6 && shirt !== SHIRTS[7] ? "#fff1dc" : worn, shoe = pick(SHOES), accent = pick(SHIRTS.filter(c => c !== shirt && c !== hair));
+	const skirt = [1, 2, 3, 8, 9].includes(style) && r() < 0.5 && kind < 5, glasses = r() < 0.32, phones = !glasses && ![1, 4, 6, 9, 10].includes(style) && r() < 0.35;
+	const scarf = !small && d() < (kind === 5 ? 0.6 : 0.05), hat = !small && !phones && [0, 3, 5, 8].includes(style) && d() < (kind === 5 ? 0.8 : 0.35);
+	const badge = small || (!scarf && kind !== 2 && d() < 0.45);
 	const main = shirt === SHIRTS[7] && (kind === 2 || kind === 4) ? accent : shirt; // áo kem trên nền trắng thì không thấy gì
 	const b = new Parts(), dark = tint(shirt, "#3a2f3d", 0.22), light = "#fff6ea";
 
@@ -185,7 +204,7 @@ function build(seed: number, small: boolean, given?: string) {
 	const m = new THREE.Shape();
 	m.moveTo(-0.058, 0.012); m.quadraticCurveTo(0, -0.032, 0.058, 0.012); m.quadraticCurveTo(0, -0.066, -0.058, 0.012);
 	b.add(new THREE.ShapeGeometry(m, 8), "#8a3a3a", { rx: MOUTH_AT.rx, z: style === 5 ? 0.036 : 0 }, MOUTH_B);
-	buildHair(b, style, hair, accent, skin);
+	buildHair(b, style, hair, accent, skin, hat);
 	if (glasses) {
 		const frame = pick([C.ink, "#a8553c", "#caa04a"]);
 		for (const s of [-1, 1]) {
@@ -224,22 +243,43 @@ function build(seed: number, small: boolean, given?: string) {
 		for (const el of [-0.75, -0.3]) b.ball(0.015, C.mustard, onBlob(CHEST, 0.2, el, 0.018), TORSO, 6);
 	}
 	if (kind === 2 || kind === 4) for (const s of [-1, 1]) b.box(0.13, 0.05, 0.03, "#ffffff", { x: s * 0.062, y: 0.525, z: 0.112, rz: s * 0.55, rx: -0.35 }, 0.015, TORSO);
-	if (kind !== 2 && kind !== 4) band(2.42, 2.6, dark, 1.03);
-	if (small) { // thẻ đeo
-		for (const s of [-1, 1]) b.box(0.02, 0.3, 0.012, C.cream, { x: s * 0.058, y: 0.38, z: 0.162, rz: -s * 0.36, rx: -0.1 }, 0.005, TORSO);
-		b.box(0.13, 0.16, 0.018, "#ffffff", { y: 0.19, z: 0.183 }, 0.015, TORSO);
-		b.box(0.13, 0.045, 0.02, C.clay, { y: 0.245, z: 0.1845 }, 0.01, TORSO);
-		b.ball(0.026, C.ink, { y: 0.185, z: 0.19, sz: 0.3 }, TORSO, 8);
+	if (kind === 5) { // áo bà ba: hàng cúc giữa, hai túi, vạt ngắn phủ hông
+		b.box(0.036, 0.44, 0.012, dark, { y: 0.26, z: 0.168 }, 0.005, TORSO).add(new THREE.TorusGeometry(0.108, 0.018, 6, 18), dark, { y: 0.55, z: 0.008, rx: PI / 2 + 0.25 }, TORSO);
+		for (let i = 0; i < 4; i++) b.ball(0.014, light, { y: 0.42 - i * 0.1, z: 0.177, sz: 0.6 }, TORSO, 6);
+		for (const s of [-1, 1]) b.box(0.115, 0.1, 0.02, dark, { ...onBlob(CHEST, s * 0.62, -0.38, 0.002) }, 0.012, TORSO);
+		b.add(flap(1, 0.17, 0.225), shirt, {}, FRONT).add(flap(-1, 0.17, 0.225), shirt, {}, BACK);
+	} else if (kind === 6) { // áo dài cách tân: cổ đứng, cúc chéo, hai vạt tới gối
+		b.cyl(0.1, 0.112, 0.085, shirt, { y: 0.565 }, 14, TORSO).cyl(0.102, 0.102, 0.014, light, { y: 0.606 }, 14, TORSO);
+		for (let i = 0; i < 4; i++) b.ball(0.015, C.mustard, onBlob(CHEST, -0.2 - i * 0.24, 0.98 - i * 0.17, 0.004), TORSO, 6);
+		b.add(flap(1, 0.43, 0.185), shirt, {}, FRONT).add(flap(-1, 0.43, 0.185), shirt, {}, BACK);
+		spark(b, 0.062, shirt === C.clay ? C.cream : C.clay, { y: -0.3, z: 0.196 }, FRONT);
+	} else if (kind !== 2 && kind !== 4) band(2.42, 2.6, dark, 1.03);
+	// Dây thẻ hay khăn rằn treo ở cổ, tự đung đưa.
+	const hang = (g: THREE.BufferGeometry, c: THREE.ColorRepresentation, at: At) => b.add(g, c, { ...at, y: at.y! - COLLAR.y, z: at.z! - COLLAR.z }, HANG);
+	if (badge) {
+		for (const s of [-1, 1]) hang(new THREE.BoxGeometry(0.02, 0.3, 0.01), small ? C.cream : C.clay, { x: s * 0.058, y: 0.38, z: 0.168, rz: -s * 0.36, rx: -0.1 });
+		b.box(0.13, 0.16, 0.018, "#ffffff", { y: 0.185 - COLLAR.y, z: 0.188 - COLLAR.z }, 0.015, HANG).box(0.07, 0.014, 0.004, C.steel, { y: 0.125 - COLLAR.y, z: 0.198 - COLLAR.z }, 0.002, HANG);
+		spark(b, 0.042, C.clay, { y: 0.2 - COLLAR.y, z: 0.199 - COLLAR.z }, HANG);
+	}
+	if (scarf) {
+		for (let i = 0; i < 12; i++) b.add(new THREE.TorusGeometry(0.128, 0.046, 6, 3, PI / 6).rotateZ(i * PI / 6), i % 2 ? C.ink : C.cream, { y: 0.535, z: 0.006, rx: PI / 2 + 0.2 }, TORSO);
+		for (const s of [-1, 1]) for (let i = 0; i < 12; i++) hang(new THREE.BoxGeometry(0.04, 0.045, 0.024), (i + (i >> 1)) % 2 ? C.ink : C.cream, { x: s * 0.07 + (i % 2 - 0.5) * 0.04, y: 0.46 - (i >> 1) * 0.045, z: 0.18 });
+	}
+	if (hat) { // nón lá: gốc ở chóp
+		b.add(new THREE.ConeGeometry(0.56, 0.38, 26), STRAW, { y: -0.19 }, HAT);
+		for (const y of [0.1, 0.2, 0.29, 0.375]) b.add(new THREE.TorusGeometry(0.56 * y / 0.38, 0.007, 4, 26), STRAW_DARK, { y: -y, rx: PI / 2 }, HAT);
+		b.add(new THREE.TorusGeometry(0.385, 0.011, 5, 16, PI), C.rose, { y: HEAD_Y + 0.02, z: 0.05, rz: PI, sy: 0.96 }, SKULL);
 	}
 
 	// Hông, tay, chân. Mỗi khúc dài theo -Y tính từ khớp.
 	b.add(lump(0.222, 0.15, 0.172, 2.7, 20), pants, { y: 0.015 }, HIPS);
+	if (kind > 4) b.add(lump(0.231, 0.15, 0.179, 2.7, 20, 0, 0, 1.75), shirt, { y: 0.015 }, HIPS); // áo che cạp quần ở chỗ xẻ tà
 	const bare = kind === 0 || kind === 3, shin = skirt ? tint(skin, "#ffffff", 0.06) : pants;
 	for (const [arm, leg, foot, s] of [[ARM_L, LEG_L, FOOT_L, 1], [ARM_R, LEG_R, FOOT_R, -1]]) {
 		b.pill(bare ? 0.066 : 0.078, UPPER, bare ? skin : sleeve, { y: -UPPER / 2 }, arm);
 		if (bare) b.cyl(0.082, 0.096, 0.2, shirt, { y: -0.09 }, 14, arm).ball(0.0825, shirt, {}, arm, 12);
 		b.cyl(bare ? 0.064 : 0.078, bare ? 0.054 : 0.07, LOWER - 0.04, bare ? skin : sleeve, { y: -LOWER / 2 + 0.02 }, 12, arm + 1);
-		if (!bare) b.cyl(0.078, 0.078, 0.05, kind === 1 ? dark : "#ffffff", { y: -LOWER + 0.07 }, 12, arm + 1);
+		if (!bare) b.cyl(0.078, 0.078, 0.05, kind === 1 || kind > 4 ? dark : "#ffffff", { y: -LOWER + 0.07 }, 12, arm + 1);
 		b.add(lump(0.068, 0.082, 0.06, 2.2, 12), skin, { y: -LOWER }, arm + 1);
 		b.add(lump(0.024, 0.042, 0.026, 2, 8), skin, { x: -s * 0.055, y: -LOWER + 0.015, z: 0.035, rz: -s * 0.5 }, arm + 1);
 		if (skirt) b.add(lump(0.125, 0.19, 0.13, 3, 14, -0.1), pants, { y: -0.13 }, leg).pill(0.075, THIGH - 0.06, shin, { y: -THIGH / 2 - 0.03 }, leg);
@@ -250,7 +290,7 @@ function build(seed: number, small: boolean, given?: string) {
 		b.add(lump(0.093, 0.022, 0.152, 2.8, 14), tint(shoe, shoe === SHOES[0] ? "#d97757" : "#fff3e2", 0.75), { y: -0.055, z: 0.046 }, foot);
 	}
 	if (skirt) b.add(new THREE.LatheGeometry([[0.2, 0.06], [0.225, 0], [0.25, -0.12], [0.285, -0.265], [0.27, -0.275], [0.2, -0.2]].map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 26), pants, { sz: 0.92 }, SKIRT);
-	return { geometry: b.geometry(), shirt, tail: style === 2, /** Bán kính đầu kể cả tóc, để tay đặt lên đúng mặt ngoài. */ bulk: style === 4 ? 0.5 : style === 7 || style === 10 ? 0.46 : 0.43 };
+	return { geometry: b.geometry(), shirt, tail: style === 2, mane: style === 8, hem: skirt, slit: kind > 4, neck: badge || scarf, hat, /** Bán kính đầu kể cả tóc, để tay đặt lên đúng mặt ngoài. */ bulk: style === 4 || hat ? 0.5 : style === 7 || style === 10 ? 0.46 : 0.43 };
 }
 
 // ───────── Đồ cầm tay ─────────
@@ -282,7 +322,7 @@ const prop = (i: number) => (shared[i] ??= PROPS[i]().geometry());
 const L = 0, R = 7;
 const [HY, HZ, HPITCH, HYAW, HROLL, LEAN, TWIST, ROLL, NOD, LOOK, TILT, EYE, TALK, LIFT, KNEE, SIP, PAGE, FL, FLy, FLz, FLp, FR, FRy, FRz, FRp, MUG, PAPER, BOOK, PHONE, BOX, LONG, COUNT] = Array.from({ length: 32 }, (_, i) => i + 14);
 type Nums = Float32Array;
-interface Ctx { a: Actor; t: number; g: number; sit: number; hip: number; scale: number; small: boolean; phase: number; odd: boolean; amount: number }
+interface Ctx { a: Actor; t: number; g: number; sit: number; hip: number; scale: number; small: boolean; phase: number; odd: boolean; amount: number; gait: number }
 const BODY = 0, HEADS = 1, WORLD = 2;
 
 function hand(T: Nums, i: number, space: number, x: number, y: number, z: number, out = 0.45, fwd = -0.4) {
@@ -316,19 +356,12 @@ const POSES: Record<Pose, [Step, Step]> = {
 	rest: [(T) => { T[LEAN] = -0.06; }, (O, c, w) => { breathe(O, c, w); wander(O, c, w, 0.45); }],
 	walk: [
 		(T, c) => {
-			T[LEAN] = 0.07; T[HY] = -0.05;
+			T[LEAN] = 0.07; T[HY] = -0.05; T[FL] = T[FR] = 0.09;
 			// Vừa pha xong: cầm cốc về bàn.
 			if (c.a.plan?.pose === "drink" && !c.a.carry && c.a.role === "worker") { hand(T, R, BODY, 0.17, 0.14, 0.31); T[MUG] = 1; }
 		},
 		(O, c, w) => {
-			const u = c.a.moved / (STRIDE * c.scale) + c.phase, k = w * c.amount, A = STRIDE / 4, swing = cos(u * 2 * PI);
-			for (const [f, o] of [[FL, 0], [FR, 0.5]]) {
-				const p = frac(u + o);
-				let z: number, y = 0, pitch: number;
-				if (p < 0.5) { z = A * (1 - 4 * p); pitch = p < 0.12 ? -0.3 * (1 - p / 0.12) : 0.75 * smooth((p - 0.33) / 0.17); }
-				else { const v = p * 2 - 1; z = A * (2 * smooth(v) - 1); y = 0.13 * sin(PI * v); pitch = mix(0.75, -0.3, smooth(v * 1.15)); }
-				O[f + 1] += k * y; O[f + 2] += k * z; O[f + 3] += k * pitch;
-			}
+			const u = c.gait, k = w * c.amount, swing = cos(u * 2 * PI);
 			O[HY] -= k * 0.022 * cos(u * 4 * PI);
 			O[HYAW] -= k * 0.16 * swing; O[TWIST] += k * 0.3 * swing; O[LOOK] -= k * 0.14 * swing;
 			O[HROLL] += k * 0.035 * sin(u * 2 * PI); O[ROLL] -= k * 0.05 * sin(u * 2 * PI);
@@ -480,16 +513,6 @@ const POSES: Record<Pose, [Step, Step]> = {
 		},
 		(O, c, w) => { breathe(O, c, w); O[NOD] += w * 0.15 * max(0, sin(c.t * 5.4)) * smooth(sin(c.t * 1.3) * 3 - 0.6); O[TILT] += w * 0.08 * sin(c.t * 0.6); O[LOOK] += w * 0.2 * sin(c.t * 0.43); },
 	],
-	dance: [
-		(T) => { T[TALK] = 0.8; T[LONG] = 0.35; hand(T, L, BODY, 0.42, 0.72, 0.14, 0.8, -0.35); hand(T, R, BODY, 0.42, 0.72, 0.14, 0.8, -0.35); },
-		(O, c, w) => {
-			const u = c.t * 2.1 * PI, s = sin(u), up = smooth(s * 0.8 + 0.5) * 2 - 1, beat = abs(cos(u));
-			O[HY] -= w * 0.07 * beat; O[LIFT] += w * 0.05 * (1 - beat);
-			O[HROLL] += w * 0.09 * s; O[ROLL] -= w * 0.16 * s; O[HYAW] += w * 0.2 * sin(u / 2); O[TILT] += w * 0.12 * s; O[NOD] += w * 0.08 * beat;
-			O[L + 1] += w * 0.46 * up; O[R + 1] -= w * 0.46 * up; O[L] += w * 0.03 * up; O[R] -= w * 0.03 * up;
-			O[FLy] += w * 0.1 * max(0, s); O[FRy] += w * 0.1 * max(0, -s); O[FLp] += w * 0.4 * max(0, s); O[FRp] += w * 0.4 * max(0, -s); O[FL] += w * 0.03; O[FR] += w * 0.03;
-		},
-	],
 	pack: [
 		(T) => { T[LEAN] = 0.2; T[NOD] = 0.2; hand(T, L, WORLD, 0.17, 0.98, 0.5, 0.7); hand(T, R, WORLD, 0.17, 0.98, 0.5, 0.7); },
 		(O, c, w) => {
@@ -541,7 +564,7 @@ function limb(a: THREE.Bone, b: THREE.Bone, from: THREE.Vector3, to: THREE.Vecto
 }
 
 export function makePerson(seed: number, small: boolean, given?: string): PersonView {
-	const { geometry, shirt, tail, bulk } = build(seed, small, given);
+	const { geometry, shirt, tail, mane, hem, slit, neck, hat, bulk } = build(seed, small, given);
 	const root = new THREE.Group(), bones = Array.from({ length: BONES }, () => new THREE.Bone());
 	const mesh = new THREE.SkinnedMesh(geometry, FLESH), skeleton = new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4()));
 	const scale = small ? SMALL : 1, r = dice(seed + 77);
@@ -552,10 +575,16 @@ export function makePerson(seed: number, small: boolean, given?: string): Person
 	mesh.frustumCulled = false;
 	mesh.castShadow = mesh.receiveShadow = true;
 	mesh.customDepthMaterial = FLESH_SHADOW;
-	const held: (THREE.Mesh | undefined)[] = [], c: Ctx = { a: null!, t: 0, g: 0, sit: 0, hip: HIP, scale, small, phase: r() * 40, odd: r() < 0.5, amount: 0 };
+	const held: (THREE.Mesh | undefined)[] = [], c: Ctx = { a: null!, t: 0, g: 0, sit: 0, hip: HIP, scale, small, phase: r() * 40, odd: r() < 0.5, amount: 0, gait: 0 };
 	const T = new Float32Array(COUNT), mid = new Float32Array(COUNT), cur = new Float32Array(COUNT), O = new Float32Array(COUNT), weight = new Float32Array(NAMES.length);
 	const [hips, torso, skull, eyes, mouth] = bones, palms = [new THREE.Vector3(), new THREE.Vector3()], bends = [new THREE.Vector3(), new THREE.Vector3()];
-	let fresh = true, moved = 0, blinkAt = 1 + r() * 3, blink = 0, page: THREE.Mesh | undefined;
+	// Thân theo sau vị trí của bộ não bằng lò xo: đi, dừng, vào cua đều có đà. Bàn chân đặt xuống đâu thì đứng yên ở đó cho tới bước sau.
+	const px = new Spring(), pz = new Spring(), yaw = new Swivel(), low = new Spring(), hipY = new Spring();
+	const feet = [0, 1].map(() => ({ x: 0, z: 0, yaw: 0, fx: 0, fz: 0, fyaw: 0, k: -1, time: 0.24, pitch: 0, rise: 0 }));
+	const hung = Array.from({ length: BONES }, () => new Dangle());
+	const lean = [0, 0];
+	let moving = false, seat = 0.44, cy = 1, sy = 0;
+	let fresh = true, blinkAt = 1 + r() * 3, blink = 0, page: THREE.Mesh | undefined;
 
 	/** Đồ cầm tay chỉ tạo khi dùng tới; co về 0 thì ẩn hẳn. */
 	const show = (i: number, k: number): THREE.Mesh | null => {
@@ -567,8 +596,115 @@ export function makePerson(seed: number, small: boolean, given?: string): Person
 		return m;
 	};
 
-	function solve(ease: number) {
-		hips.position.set(0, c.hip + O[HY] + O[LIFT], O[HZ]);
+	const localX = (x: number, z: number) => (cy * (x - px.x) - sy * (z - pz.x)) / scale, localZ = (x: number, z: number) => (sy * (x - px.x) + cy * (z - pz.x)) / scale;
+
+	/** Bước chân: đang đi thì theo nhịp quãng đường, đứng thì chỉ bước khi chân lệch khỏi chỗ đứng. */
+	function tread(dt: number, dist: number, speed: number) {
+		const long = STRIDE * scale * (0.45 + 0.55 * min(1, speed / PACE)), beat = moving ? dist / long : 0, dx = px.v / (speed || 1), dz = pz.v / (speed || 1);
+		c.gait += beat;
+		for (let n = 0; n < 2; n++) {
+			const s = n ? -1 : 1, f = n ? FR : FL, foot = feet[n], p = frac(c.gait + n * 0.5), air = moving && p >= 0.5;
+			const lx = s * O[f] * scale, lz = O[f + 2] * scale, hx = px.x + cy * lx + sy * lz, hz = pz.x - sy * lx + cy * lz, hy = yaw.x + s * (0.12 + O[KNEE] * 0.5);
+			// Chân nhấc khỏi sàn (nhảy, ghế cao hơn chân thực tập sinh) thì đi theo người.
+			if (fresh || O[LIFT] > 0.03 || O[f + 1] > ANKLE + 0.06) { foot.x = hx; foot.z = hz; foot.yaw = hy; foot.k = -1; foot.pitch = foot.rise = 0; continue; }
+			const off = Math.hypot(hx - foot.x, hz - foot.z), twist = abs(wrap(hy - foot.yaw));
+			let began = false;
+			// Bị bỏ lại quá xa (vừa đứng dậy đã đi) thì bước ngay, không đợi nhịp.
+			const behind = off > (moving ? 0.44 : 0.3) * scale;
+			if (foot.k < 0 && (air || behind || (!moving && feet[1 - n].k < 0 && (off > 0.06 * scale || twist > 0.4)))) {
+				foot.k = air ? min(0.9, (p - 0.5) * 2) : 0; foot.time = air ? 9 : max(0.13, 0.25 - off * 0.2); foot.fx = foot.x; foot.fz = foot.z; foot.fyaw = foot.yaw; began = true;
+			}
+			let pitch = 0;
+			if (foot.k >= 0) {
+				if (!air) foot.time = min(foot.time, 0.24);
+				if (!began || !air) foot.k += max(air ? beat * 2 : 0, dt / foot.time);
+				const k = min(1, foot.k), e = smooth(k), left = (1 - k) * (foot.time < 1 ? foot.time : long / 2 / max(0.4, speed)), ahead = moving ? long / 4 : 0;
+				foot.x = mix(foot.fx, hx + px.v * left + dx * ahead, e); foot.z = mix(foot.fz, hz + pz.v * left + dz * ahead, e);
+				foot.yaw = foot.fyaw + wrap(hy - foot.fyaw) * e;
+				foot.rise = (moving ? 0.13 : min(0.07, 0.03 + off * 0.2)) * sin(PI * k);
+				pitch = moving ? mix(0.75, -0.3, smooth(k * 1.15)) : 0.2 * sin(PI * k);
+				if (k === 1) { foot.k = -1; foot.rise = 0; }
+			} else if (moving) pitch = p < 0.12 ? -0.3 * (1 - p / 0.12) : 0.75 * smooth((p - 0.33) / 0.17);
+			foot.pitch += (pitch - foot.pitch) * (1 - exp(-32 * dt));
+		}
+	}
+
+	/** Treo một vật vào `at`: đầu mút rũ theo `rest` (đã ở `goal`), trễ theo lò xo, góc trước sau bị chặn trong [lo, hi] theo khung `body` nên không lọt vào thân. */
+	function hangs(i: number, len: number, w: number, damp: number, body: THREE.Quaternion, lo: number, hi: number, dt: number) {
+		const d = hung[i], bone = bones[i];
+		goal.normalize().multiplyScalar(len).add(shoulder).multiplyScalar(scale);
+		const gx = px.x + cy * goal.x + sy * goal.z, gz = pz.x - sy * goal.x + cy * goal.z;
+		if (fresh) d.set(gx, goal.y, gz); else d.to(gx, goal.y, gz, w, damp, dt);
+		tmp.set(localX(d.x.x, d.z.x), d.y.x / scale, localZ(d.x.x, d.z.x)).sub(shoulder).applyQuaternion(Q.copy(body).invert()).normalize();
+		const side = min(0.5, max(-0.5, tmp.x)), ang = min(hi, max(lo, Math.atan2(tmp.z, -tmp.y))), flat = Math.sqrt(1 - side * side);
+		goal.set(side, -flat * cos(ang), flat * sin(ang)).applyQuaternion(body).multiplyScalar(len).add(shoulder);
+		aim(bone, shoulder, goal, pole.set(0, 0, 1).applyQuaternion(body));
+	}
+	/** Hướng rũ: `k` phần theo trọng lực, còn lại theo khung `body` (nghiêng ra sau `back`). */
+	const down = (body: THREE.Quaternion, k: number, back = 0) => { goal.set(0, -1, back).applyQuaternion(body).multiplyScalar(1 - k); goal.y -= k; };
+	function sway(dt: number) {
+		if (tail) {
+			shoulder.set(0, HEAD_Y + 0.17, -0.42).applyQuaternion(skull.quaternion).add(skull.position);
+			down(skull.quaternion, 0.6, -0.15);
+			hangs(TAIL, 0.35, 10, 0.3, skull.quaternion, -1.3, -0.04, dt);
+			shoulder.copy(goal);
+			down(bones[TAIL].quaternion, 0.4);
+			hangs(TIP, 0.16, 13, 0.25, bones[TAIL].quaternion, -0.7, 0.5, dt);
+		}
+		if (mane) {
+			shoulder.set(0, HEAD_Y - 0.09, -0.235).applyQuaternion(skull.quaternion).add(skull.position);
+			down(skull.quaternion, 0.75, -0.1);
+			// Mặt lưng ở z = -0.17: gốc tóc nhích tới trước thì tóc xòe ra sau cho khỏi lọt vào lưng.
+			tmp.subVectors(shoulder, torso.position).applyQuaternion(Q.copy(torso.quaternion).invert());
+			hangs(TAIL, 0.35, 10, 0.4, torso.quaternion, -1, Math.asin(max(-0.8, min(0.1, (-0.225 - tmp.z) / 0.35))), dt);
+		}
+		if (hem) {
+			shoulder.copy(hips.position);
+			down(hips.quaternion, 0.5);
+			hangs(SKIRT, 0.27, 13, 0.35, hips.quaternion, -0.28, 0.28, dt);
+		}
+		if (slit) {
+			// Đùi đẩy vạt áo: vạt trước nằm trước đùi, vạt sau nằm sau đùi; ngồi thì vạt trước trải trên đùi.
+			let fore = -1, aft = 1.6;
+			for (const leg of [LEG_L, LEG_R]) {
+				tmp.subVectors(bones[leg + 1].position, bones[leg].position).applyQuaternion(Q.copy(hips.quaternion).invert());
+				const g = Math.atan2(tmp.z, -tmp.y);
+				fore = max(fore, g); aft = min(aft, g);
+			}
+			shoulder.copy(hips.position);
+			down(hips.quaternion, 0.8);
+			hangs(FRONT, 0.42, 9, 0.3, hips.quaternion, max(-0.05, fore - 0.06), 1.7, dt);
+			shoulder.copy(hips.position);
+			down(hips.quaternion, 0.8);
+			hangs(BACK, 0.42, 9, 0.3, hips.quaternion, -1.1, mix(min(0.05, aft + 0.06), 0, c.sit), dt);
+			bones[BACK].scale.y = mix(1, 0.25, c.sit);
+		}
+		if (neck) {
+			shoulder.set(0, COLLAR.y, COLLAR.z).applyQuaternion(torso.quaternion).add(torso.position);
+			down(torso.quaternion, 0.9);
+			hangs(HANG, 0.31, 10, 0.2, torso.quaternion, 0, 0.75, dt);
+		}
+		if (hat) {
+			// Nón ngả ra sau cho thấy mặt, gục đầu thì nón vẫn hướng lên trời.
+			shoulder.set(0, HEAD_Y, 0).applyQuaternion(skull.quaternion).add(skull.position);
+			goal.set(0, 1, -0.24).applyQuaternion(skull.quaternion);
+			goal.y += 0.25 + 1.6 * max(0, 0.85 - goal.y);
+			goal.normalize().multiplyScalar(0.555).add(shoulder).multiplyScalar(scale);
+			const d = hung[HAT], gx = px.x + cy * goal.x + sy * goal.z, gz = pz.x - sy * goal.x + cy * goal.z;
+			if (fresh) d.set(gx, goal.y, gz); else d.to(gx, goal.y, gz, 24, 0.4, dt);
+			tmp.set(localX(d.x.x, d.z.x), d.y.x / scale, localZ(d.x.x, d.z.x)).sub(shoulder).normalize().multiplyScalar(0.555).add(shoulder);
+			aim(bones[HAT], tmp, shoulder, pole.set(0, 0, 1).applyQuaternion(skull.quaternion));
+		}
+	}
+
+	function solve(ease: number, dt: number) {
+		// Hai bàn chân đang trụ xa nhau thì hông tự hạ xuống cho chân với tới.
+		let top = c.hip + O[HY];
+		for (let n = 0; n < 2; n++) if (feet[n].k < 0) {
+			const s = n ? -1 : 1, x = localX(feet[n].x, feet[n].z) - s * 0.108, z = localZ(feet[n].x, feet[n].z) - O[HZ];
+			top = min(top, mix(max(0.62, Math.sqrt(max(0.02, 0.48 - x * x - z * z)) + ANKLE + max(0, 0.14 * sin(feet[n].pitch))), 9, c.sit));
+		}
+		hips.position.set(0, top + O[LIFT], O[HZ]);
 		hips.quaternion.setFromEuler(E.set(O[HPITCH], O[HYAW], O[HROLL]));
 		torso.position.set(0, WAIST, 0).applyQuaternion(hips.quaternion).add(hips.position);
 		torso.quaternion.copy(hips.quaternion).multiply(Q.setFromEuler(E.set(O[LEAN], O[TWIST], O[ROLL])));
@@ -581,21 +717,19 @@ export function makePerson(seed: number, small: boolean, given?: string): Person
 		glint.position.copy(eyes.position); glint.quaternion.copy(eyes.quaternion);
 		// Mắt nhắm thì đốm sáng lặn vào trong đầu.
 		glint.scale.setScalar(mix(0.8, 1, smooth((lid - 0.3) / 0.3)));
-		skirt.position.copy(hips.position);
-		skirt.quaternion.copy(hips.quaternion);
 		skirt.scale.y = mix(1, 0.3, min(1, max(c.sit, -O[HY] * 2.4)));
 		mouth.position.set(MOUTH_AT.x!, MOUTH_AT.y!, MOUTH_AT.z!).applyQuaternion(skull.quaternion).add(skull.position);
 		mouth.quaternion.copy(skull.quaternion);
 		const open = min(1, max(0, O[TALK]));
 		mouth.scale.set(1 - 0.2 * open, 1 + 1.5 * open, 1);
-		if (tail) {
-			bones[TAIL].position.set(0, HEAD_Y + 0.17, -0.38).applyQuaternion(skull.quaternion).add(skull.position);
-			bones[TAIL].quaternion.copy(skull.quaternion).multiply(Q.setFromEuler(E.set(-O[NOD] * 0.6 + 0.1 * abs(sin(c.a.moved * 5)) * c.amount, 0, 0.18 * sin(c.a.moved * 5) * c.amount - O[LOOK] * 0.3)));
-		}
-
 		const kind = c.a.spot?.kind, desk = (kind === "desk" || kind === "meet") && c.a.mode !== "walk" ? c.sit : 0;
 		for (let n = 0; n < 2; n++) {
-			const s = n ? -1 : 1, i = n ? R : L, x = O[i] * s, y = O[i + 1], z = O[i + 2], h = O[i + 3], w = O[i + 4];
+			const s = n ? -1 : 1, i = n ? R : L, z = O[i + 2], h = O[i + 3], w = O[i + 4];
+			let x = O[i] * s, y = O[i + 1];
+			if (hat) { // giơ tay thì vòng ra ngoài vành nón, ôm đầu thì nắm lấy vành
+				const grip = h * smooth((y - 0.35) / 0.1);
+				x += s * (0.4 * smooth((y - 0.6) / 0.5) * smooth((0.3 - z) / 0.1) * (1 - h) + 0.17 * grip); y -= 0.05 * grip;
+			}
 			goal.set(x, y, z).applyQuaternion(torso.quaternion).add(torso.position).multiplyScalar(1 - h - w);
 			goal.addScaledVector(tmp.set(x, y, z).applyQuaternion(skull.quaternion).add(skull.position), h);
 			goal.addScaledVector(tmp.set(x, y, z).divideScalar(scale), w);
@@ -627,17 +761,19 @@ export function makePerson(seed: number, small: boolean, given?: string): Person
 			bones[arm].scale.y = bones[arm + 1].scale.y = long;
 			palms[n].copy(goal);
 
-			const f = n ? FR : FL, pitch = O[f + 3];
+			const f = n ? FR : FL, foot = feet[n], pitch = O[f + 3] + foot.pitch;
 			shoulder.set(s * 0.108, 0, 0).applyQuaternion(hips.quaternion).add(hips.position);
-			// Mũi hay gót không bao giờ chìm xuống sàn.
-			goal.set(s * O[f], max(O[f + 1], ANKLE * cos(pitch) + max(0.14 * sin(pitch), -0.08 * sin(pitch))) + O[LIFT], O[f + 2]);
+			// Mũi hay gót không bao giờ chìm xuống sàn; nhấc gót thì xoay quanh mũi, chạm gót thì xoay quanh gót.
+			const pivot = pitch > 0 ? 0.14 : -0.08, side = foot.yaw - yaw.x, roll = pivot * (1 - cos(pitch)) + ANKLE * sin(pitch);
+			goal.set(localX(foot.x, foot.z) + sin(side) * roll, max(O[f + 1] + foot.rise, ANKLE * cos(pitch) + pivot * sin(pitch)) + O[LIFT], localZ(foot.x, foot.z) + cos(side) * roll);
 			pole.set(s * O[KNEE], 0, 1).applyQuaternion(hips.quaternion);
 			if (c.sit > 0) pole.y += 0.5 * c.sit;
-			const foot = bones[n ? FOOT_R : FOOT_L];
+			const bone = bones[n ? FOOT_R : FOOT_L];
 			limb(bones[n ? LEG_R : LEG_L], bones[(n ? LEG_R : LEG_L) + 1], shoulder, goal, THIGH, SHIN, 1);
-			foot.position.copy(goal);
-			foot.quaternion.setFromEuler(E.set(pitch, O[HYAW] * 0.4 + s * (0.12 + O[KNEE] * 0.5), 0));
+			bone.position.copy(goal);
+			bone.quaternion.setFromEuler(E.set(pitch, side, 0));
 		}
+		sway(dt);
 
 		const [left, right] = palms;
 		let m = show(0, O[MUG]);
@@ -668,11 +804,24 @@ export function makePerson(seed: number, small: boolean, given?: string): Person
 	return {
 		root, shirt,
 		update(a, t, dt) {
-			root.position.set(a.x, 0, a.z);
-			root.rotation.y = a.yaw;
+			fresh ||= Math.hypot(a.x - px.x, a.z - pz.x) > 1.5;
+			if (a.y > 0 && a.spot?.seat) seat = a.spot.seat;
+			const ox = px.x, oz = pz.x, ovx = px.v, ovz = pz.v, sat = min(1, a.y / seat);
+			if (fresh) { px.set(a.x); pz.set(a.z); yaw.set(a.yaw); low.set(sat); moving = false; }
+			else { px.to(a.x, 14, 1, dt); pz.to(a.z, 14, 1, dt); low.to(sat, 14, 1, dt); }
+			const speed = Math.hypot(px.v, pz.v);
+			moving = a.mode === "walk" && speed > (moving ? 0.25 : 0.4);
+			// Đang đi thì mặt hướng theo đường thật sự đi.
+			if (!fresh) yaw.to(moving && speed > 0.7 ? Math.atan2(px.v, pz.v) : a.yaw, 7.5, 1, dt);
+			cy = cos(yaw.x); sy = sin(yaw.x);
+			root.position.set(px.x, 0, pz.x);
+			root.rotation.y = yaw.x;
 			c.a = a; c.g = t; c.t = t + c.phase;
-			c.sit = min(1, a.y / (a.spot?.seat ?? 0.44));
-			c.hip = mix(HIP, (a.y + (small ? 0.12 : 0.1)) / scale, c.sit);
+			// Bước vào trước ghế rồi mới hạ người; đứng thẳng dậy rồi mới bước ra.
+			c.sit = low.x > 0.999 ? 1 : smooth((low.x - 0.25) / 0.74);
+			const goalHip = mix(HIP, (seat + (small ? 0.12 : 0.1)) / scale, c.sit);
+			if (fresh) hipY.set(goalHip);
+			c.hip = hipY.to(goalHip, 24, 0.5, dt);
 			neutral(T, c);
 			POSES[a.pose][0](T, c, 1);
 			if (a.carry) { hand(T, L, BODY, 0.27, 0.05, 0.36, 0.7); hand(T, R, BODY, 0.27, 0.05, 0.36, 0.7); T[LEAN] = -0.06; T[BOX] = 1; T[MUG] = 0; }
@@ -680,9 +829,15 @@ export function makePerson(seed: number, small: boolean, given?: string): Person
 			const f = fresh ? 1 : 1 - exp(-13 * dt), g = fresh ? 1 : 1 - exp(-6 * dt);
 			for (let i = 0; i < COUNT; i++) { mid[i] += (T[i] - mid[i]) * f; cur[i] += (mid[i] - cur[i]) * f; }
 			O.set(cur);
-			c.amount += ((dt > 0 && a.moved - moved > 0.25 * dt ? 1 : 0) - c.amount) * g;
-			moved = a.moved;
-			if (a.mode === "sitting" || a.mode === "rising") O[LEAN] += 0.32 * sin(PI * a.slide);
+			c.amount += ((moving ? 1 : 0) - c.amount) * g;
+			// Cúi về trước khi hạ người hay chống dậy, mông lùi ra sau.
+			O[LEAN] += 0.34 * sin(PI * c.sit); O[HZ] -= 0.1 * sin(PI * c.sit);
+			if (dt > 0 && !fresh) {
+				// Lấy đà thì chúi tới, phanh lại thì ngả ra, vào cua thì nghiêng vào trong.
+				const ax = (px.v - ovx) / dt, az = (pz.v - ovz) / dt, push = (sy * ax + cy * az) * 0.012 * (1 - c.sit), bank = yaw.v * speed * 0.02;
+				lean[0] += (min(0.14, max(-0.14, push)) - lean[0]) * f; lean[1] += (min(0.15, max(-0.15, bank)) - lean[1]) * f;
+			}
+			O[LEAN] += lean[0]; O[HROLL] -= lean[1]; O[TILT] += lean[1] * 0.5; O[LOOK] += min(0.35, max(-0.35, wrap(a.yaw - yaw.x) * 0.5)) * (moving ? 1 : 0.6);
 			for (let i = 0; i < NAMES.length; i++) {
 				weight[i] += ((NAMES[i] === a.pose ? 1 : 0) - weight[i]) * g;
 				if (weight[i] > 0.003) POSES[NAMES[i]][1](O, c, weight[i]);
@@ -690,7 +845,9 @@ export function makePerson(seed: number, small: boolean, given?: string): Person
 			blinkAt -= dt;
 			if (blinkAt < -0.16) blinkAt = 1.5 + r() * 3.5;
 			blink = blinkAt < 0 ? sin(min(1, -blinkAt / 0.16) * PI) : 0;
-			solve(fresh ? 1 : 1 - exp(-14 * dt));
+			O[LIFT] *= 1 - c.sit;
+			tread(dt, Math.hypot(px.x - ox, pz.x - oz), speed);
+			solve(fresh ? 1 : 1 - exp(-14 * dt), dt);
 			fresh = false;
 		},
 		dispose() { root.removeFromParent(); geometry.dispose(); skeleton.dispose(); },

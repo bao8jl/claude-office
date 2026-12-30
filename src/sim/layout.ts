@@ -5,7 +5,7 @@ export const DOOR = { z: 7.8, w: 2 };
 export const CAT_BED = { x: 22.2, z: 7.5 };
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
-export type SpotKind = "desk" | "stand" | "shelf" | "water" | "coffee" | "sofa" | "chat" | "window" | "meet" | "meetstand" | "party" | "nap";
+export type SpotKind = "desk" | "stand" | "shelf" | "water" | "coffee" | "sofa" | "chat" | "window" | "meet" | "meetstand" | "nap";
 export interface Spot {
 	id: string; kind: SpotKind; x: number; z: number; yaw: number;
 	/** Chỗ ngồi: đi tới điểm này trước rồi mới ngồi vào. */
@@ -30,15 +30,18 @@ export function makeLayout(rows: number): Layout {
 		{ x0: MEET.doorX + MEET.doorW / 2, x1: MEET.w, z0: MEET.d - 0.08, z1: MEET.d + 0.08 },
 		{ x0: MEET.w - 0.08, x1: MEET.w + 0.08, z0: 0, z1: MEET.d },
 		box(3.9, 3.1, 3.2, 1.7), // bàn họp
-		{ x0: 9.6, x1: 15.6, z0: 0, z1: 1.9 }, // quầy bếp
+		{ x0: 9.6, x1: 15.6, z0: 0, z1: 1.9 }, // tủ lạnh, quầy bếp
 		box(16.5, 0.75, 0.8, 0.8), // cây nước
-		box(19.7, 1.15, 3, 1.7), // sofa
-		box(19.2, 3.55, 2, 1.1), // bàn thấp
-		box(22.1, 3.3, 1.5, 1.7), // ghế bành
-		box(22.3, 0.7, 0.9, 0.9), // đèn đứng
+		box(19.7, 1.1, 3, 1.6), // trường kỷ
+		box(19.2, 3.55, 2, 1.1), // bàn trà
+		box(22.1, 3.3, 1.5, 1.7), // ghế bành mây
+		box(22.4, 0.7, 0.9, 0.9), // đèn lồng
+		box(17.78, 2.95, 0.6, 0.6), // quạt đứng
+		box(17.55, 0.62, 0.9, 0.9), // chum súng
+		box(9.62, 5.85, 0.8, 0.8), // chậu quất
 		box(0.45, 11.5, 0.95, 4.2), // kệ tài liệu
 		box(CAT_BED.x, CAT_BED.z, 0.9, 0.9), // ổ mèo
-		box(22.4, 5.8, 0.9, 0.9), // cây lớn
+		box(22.4, 5.8, 0.9, 0.9), // cây mai
 	];
 	// Chỗ xa cửa xếp trước, để người tới sau không phải chen qua người tới trước.
 	const seat = (n: number, x: number, z: number, yaw: number, from: { x: number; z: number }) => add({ id: `meet${n}`, kind: "meet", x, z, yaw, seat: 0.43, from });
@@ -56,19 +59,17 @@ export function makeLayout(rows: number): Layout {
 
 	add({ id: "coffee", kind: "coffee", x: 14.4, z: 2.35, yaw: Math.PI });
 	add({ id: "water", kind: "water", x: 16.5, z: 1.65, yaw: Math.PI });
-	add({ id: "sofa0", kind: "sofa", x: 19.1, z: 1.45, yaw: 0, seat: 0.46, from: { x: 19.1, z: 2.5 } });
-	add({ id: "sofa1", kind: "sofa", x: 20.3, z: 1.45, yaw: 0, seat: 0.46, from: { x: 20.3, z: 2.5 } });
+	add({ id: "sofa0", kind: "sofa", x: 19.1, z: 1.28, yaw: 0, seat: 0.46, from: { x: 19.1, z: 2.5 } });
+	add({ id: "sofa1", kind: "sofa", x: 20.3, z: 1.28, yaw: 0, seat: 0.46, from: { x: 20.3, z: 2.5 } });
 	add({ id: "nap", kind: "nap", x: 21.95, z: 3.3, yaw: -Math.PI / 2, seat: 0.46, from: { x: 20.85, z: 3.3 } });
 	add({ id: "window0", kind: "window", x: 10.2, z: 2.4, yaw: Math.PI });
 	add({ id: "window1", kind: "window", x: 12.4, z: 2.4, yaw: Math.PI });
+	add({ id: "window2", kind: "window", x: 17.6, z: 1.75, yaw: Math.PI }); // ngắm hoa súng
 	const chat: [number, number][] = [[10.8, 4.9], [13.6, 4.5], [16.6, 4.9]];
 	chat.forEach(([x, z], i) => {
 		add({ id: `chat${i}a`, kind: "chat", x: x - 0.5, z, yaw: Math.PI / 2 - 0.35, pair: `chat${i}b` });
 		add({ id: `chat${i}b`, kind: "chat", x: x + 0.5, z, yaw: -Math.PI / 2 + 0.35, pair: `chat${i}a` });
 	});
-	for (let i = 0; i < 16; i++) {
-		add({ id: `party${i}`, kind: "party", x: 10.6 + (i % 8) * 1.4 + (i >= 8 ? 0.5 : 0), z: i >= 8 ? 6 : 4.8, yaw: 0.5 });
-	}
 	for (let i = 0; i < 3; i++) add({ id: `shelf${i}`, kind: "shelf", x: 1.45, z: 10.2 + i * 1.3, yaw: -Math.PI / 2 });
 	for (let c = 0; c < rows * COLS; c++) {
 		const { x, z } = deskPos(c);
