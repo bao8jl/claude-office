@@ -24,6 +24,8 @@ export type SimEvent = { kind: "wait" | "done" | "error" | "brew" | "door" | "pu
 
 export const HOLD = 2, SPEED = 2.1, NAP_AFTER = 480;
 const FINISH = 3.6;
+/** Động tác chậm: vẽ thưa hơn vẫn mượt, đỡ tốn máy. */
+const CALM = new Set<Pose>(["sleep", "nap", "rest", "gaze", "sofa", "drink", "watch", "think", "flip", "shelf", "globe", "brew", "fill", "puzzled", "chat", "pet", "listen", "stand"]);
 
 const turn = (a: number, b: number, k: number) => {
 	let d = (b - a) % (Math.PI * 2);
@@ -132,7 +134,7 @@ export class Sim {
 
 	/** Người rảnh tự chọn việc cho vui. */
 	private leisure(a: Actor, desk: Spot): { spot: string; pose: Pose; until: number } {
-		const idle = this.t - a.idleAt, r = this.rand(), stay = (s: number) => this.t + s + this.rand() * s;
+		const idle = this.t - a.idleAt, r = this.rand(), stay = (s: number) => this.t + s * 1.5 + this.rand() * s * 1.5;
 		if (idle > NAP_AFTER) {
 			const nap = this.rand() < 0.3 ? this.freeSpot("nap", a) : null;
 			return nap ? { spot: nap.id, pose: "nap", until: stay(400) } : { spot: desk.id, pose: "sleep", until: stay(400) };
@@ -424,7 +426,7 @@ export class Sim {
 	get lively(): "full" | "calm" | "still" {
 		let calm = false;
 		for (const a of this.actors.values()) {
-			if (a.mode !== "at" || !["sleep", "nap", "rest", "gaze", "sofa", "drink", "watch"].includes(a.pose)) return "full";
+			if (a.mode !== "at" || !CALM.has(a.pose)) return "full";
 			if (a.pose !== "sleep" && a.pose !== "nap") calm = true;
 		}
 		if (this.cat.pose === "walk") return "full";

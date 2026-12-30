@@ -25,6 +25,12 @@ pub fn alive(pid: u32, started: Option<u64>) -> bool {
     }
 }
 
+/// Cửa sổ đang mở và không thu nhỏ. Hỏi thẳng Windows vì trạng thái Tauri nhớ sẵn có lúc bị cũ.
+pub fn on_screen(window: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 }
+}
+
 /// Nửa đêm gần nhất theo giờ máy, tính bằng mili giây.
 pub fn midnight(now: i64) -> i64 {
     let mut t = unsafe { std::mem::zeroed() };

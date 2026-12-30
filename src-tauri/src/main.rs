@@ -36,7 +36,7 @@ struct Shared {
 }
 
 fn visible(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+    app.get_webview_window("main").and_then(|w| w.hwnd().ok()).is_none_or(|h| win::on_screen(h.0 as _))
 }
 
 fn show(app: &AppHandle) {
@@ -48,8 +48,10 @@ fn show(app: &AppHandle) {
 }
 
 fn watch(app: AppHandle) {
+    let mut reader = Reader::new(claude_root());
+    // Đọc xong lượt đầu trước khi giao diện hỏi, để người đang có sẵn ngồi ngay ở bàn.
+    *app.state::<Shared>().last.lock().unwrap() = Office { workers: reader.scan(&win::alive), visible: true, ..Default::default() };
     std::thread::spawn(move || {
-        let mut reader = Reader::new(claude_root());
         loop {
             let shared = app.state::<Shared>();
             let office = Office { workers: reader.scan(&win::alive), stats: shared.stats.lock().unwrap().clone(), visible: visible(&app) };
