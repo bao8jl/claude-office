@@ -1,0 +1,78 @@
+// Hợp đồng giữa các phần. Mỗi phần viết đúng những gì khai ở đây; main.ts nối lại.
+import type * as THREE from "three";
+import type { Office, Worker } from "./types.ts";
+import type { Actor, Cat, Sim } from "./sim/sim.ts";
+
+export interface Person { name: string; seed: number }
+
+/** src/scene/person.ts: `export function makePerson(seed: number, small: boolean, shirt?: string): PersonView` */
+export interface PersonView {
+	root: THREE.Object3D;
+	/** Màu áo, để thực tập sinh mặc cùng màu với người giao việc. */
+	shirt: string;
+	update(a: Actor, t: number, dt: number): void;
+	dispose(): void;
+}
+/** src/scene/cat.ts: `export function makeCat(): CatView` */
+export interface CatView { root: THREE.Object3D; update(c: Cat, t: number, dt: number): void }
+
+export type ScreenKind = "off" | "idle" | "code" | "terminal" | "globe" | "page" | "dots" | "error" | "alert" | "talk";
+/** src/scene/room.ts: `export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>` */
+export interface RoomView {
+	root: THREE.Object3D;
+	/** Dựng lại theo mặt bằng và khu dự án hiện có; gọi khi sim.version đổi. */
+	rebuild(sim: Sim): void;
+	screen(cell: number, kind: ScreenKind): void;
+	/** Bảng thống kê trên tường. */
+	stats(lines: { done: string; hours: string; best: string }): void;
+	/** Bảng trắng phòng họp; null là hình vẽ nguệch ngoạc bình thường. */
+	board(lines: { name: string; text: string; color: string }[] | null): void;
+	/** Mỗi khung hình: đồng hồ, cửa ra vào, màn hình, ánh sáng theo giờ. `lively` 0 là không có ai (đèn tối nhẹ), 1 là có người. */
+	update(sim: Sim, now: Date, lively: number, t: number, dt: number): void;
+	/** Màu nền ngoài phòng theo giờ. */
+	background: THREE.Color;
+}
+/** src/scene/fx.ts: `export function makeFx(): FxView` */
+export interface FxView {
+	root: THREE.Object3D;
+	confetti(x: number, y: number, z: number): void;
+	smoke(x: number, y: number, z: number): void;
+	steam(x: number, y: number, z: number): void;
+	update(dt: number): void;
+	readonly active: boolean;
+}
+export type Bubble = "none" | "dots" | "wait" | "unknown" | "sleep" | "error" | "chat" | "heart" | "done";
+/** src/scene/labels.ts: `export function makeLabel(): LabelView` */
+export interface LabelView {
+	sprite: THREE.Object3D;
+	/** Bảng tên nhỏ trên đầu, bong bóng trạng thái phía trên; `text` là câu phụ (rỗng thì ẩn). */
+	set(o: { name: string; color: string; bubble: Bubble; text: string; selected: boolean }): void;
+	/** `scale`: số đơn vị thế giới ứng với một điểm ảnh tại đó, để chữ giữ cỡ vừa mắt khi phóng to thu nhỏ. */
+	update(t: number, scale: number): void;
+	dispose(): void;
+}
+/** src/sound.ts: `export function makeSound(): SoundView` */
+export interface SoundView {
+	setVolume(v: number): void; // 0 là tắt
+	bell(): void; done(): void; error(): void; door(): void; brew(): void; purr(): void; click(): void;
+	/** Số người đang gõ phím, gọi mỗi khung hình; tự tạo tiếng phím rải rác, không dồn dập. */
+	typing(people: number, dt: number): void;
+}
+/** src/ui.ts: `export function makeUi(on: UiActions): UiView` */
+export interface UiActions {
+	meet(): void; party(): void;
+	select(id: string | null): void;
+	mini(on: boolean): void;
+	/** null là thôi xem thử. */
+	demo(people: number | null): void;
+	volume(v: number): void;
+	home(): void; // đưa camera về nhìn cả phòng
+}
+export interface UiView {
+	show(office: Office, people: Map<string, Person>, o: { selected: string | null; demo: number | null; mini: boolean; volume: number }): void;
+	toast(text: string): void;
+	/** Bề ngang bảng bên phải đang mở (điểm ảnh), để camera nhích sang. */
+	readonly panelWidth: number;
+}
+/** src/demo.ts: `export function makeDemo(people: number): DemoView` - nhân viên giả cho chế độ Xem thử. */
+export interface DemoView { tick(nowMs: number): Worker[] }
