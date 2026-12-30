@@ -376,7 +376,7 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		put(changedBox, { hidden: !list.length });
 		const base = typeof p === "string" ? "" : p.folder;
 		// Dự án mới tạo có thể có hàng nghìn file: chỉ kể phần đầu.
-		fill(changed, list.slice(0, 40), f => fileRow(`${base}\\${f.path.replaceAll("/", "\\")}`, base, delta(f.added, f.removed)), base);
+		fill(changed, list.slice(0, 40), f => fileRow(f.path, base, f.fresh ? h("span", "delta", h("b", "", "mới")) : delta(f.added, f.removed)), base);
 		if (list.length > 40 && changed.childElementCount === 40) changed.append(h("li", "none", `và ${list.length - 40} file nữa`));
 	}
 	const delta = (added: number, removed: number) => h("span", "delta", h("b", "", `+${added}`), ...(removed ? [h("i", "", `−${removed}`)] : []));
@@ -627,7 +627,7 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		put(squeeze, { hidden: w.tokens <= LONG_TALK || !reach(w) });
 		fill(interns, w.interns.map(i => ({ id: i.id, name: who(i.id), kind: kindName(i.kind), look: STATE[i.action][1] })), i =>
 			h("li", "", button("", () => go(i.id), h("i", `dot ${i.look}`), h("strong", "", i.name), h("span", "", i.kind))));
-		fill(files, w.files, f => fileRow(f.path, w.cwd, h("span", "when", f.times > 1 ? `${f.times} lần, ` : "", timed(f.at))), w.cwd, "Chưa sửa file nào.");
+		fill(files, w.files, f => fileRow(f.path, w.cwd, h("span", "when", f.times > 1 ? `${f.times} lần, ` : "", timed(f.at))), w.cwd, "Chưa thấy sửa file nào gần đây.");
 		const mine = journal.filter(d => d.id === w.id);
 		text(sum, mine.length ? `Xong ${mine.length} việc, làm tổng cộng ${span(mine.reduce((n, d) => n + d.ms, 0))}` : "Hôm nay chưa xong việc nào.");
 		fill(finished, mine, d => h("li", "", h("span", "", d.ask || "Không rõ sếp đã nhờ gì"), h("small", "", `${hour(d.at)}, ${span(d.ms)}`)));

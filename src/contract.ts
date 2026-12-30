@@ -45,7 +45,7 @@ export interface GuestsView {
 	update(sim: Sim, hour: number, t: number, dt: number): void;
 }
 /** Tình hình dự án của một phiên, hỏi khi mở bảng. `git` là null khi không phải kho Git. */
-export interface Project { folder: string; git: { branch: string; files: { path: string; added: number; removed: number }[]; ahead: number; lastCommit: string; lastAt: number } | null }
+export interface Project { folder: string; git: { branch: string; files: { path: string; added: number; removed: number; fresh: boolean }[]; ahead: number; lastCommit: string; lastAt: number } | null }
 /** src/scene/fx.ts: `export function makeFx(): FxView` */
 export interface FxView {
 	root: THREE.Object3D;

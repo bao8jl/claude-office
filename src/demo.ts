@@ -123,7 +123,7 @@ export function makeDemo(people: number): Demo {
 			const s = staff.find(o => o.w.id === id);
 			if (!s) throw "Nhân viên này vừa ra về";
 			return { folder: s.w.cwd, git: { branch: "xem-thu", ahead: 2, lastCommit: "Xem thử: thêm trang đầu", lastAt: s.w.since || s.w.idleSince - 20 * MIN,
-				files: s.job.files.map((f, i) => ({ path: `src/${f}`, added: 48 - i * 17, removed: i * 6 })) } };
+				files: s.job.files.map((f, i) => ({ path: `src/${f}`, added: 48 - i * 17, removed: i * 6, fresh: false })) } };
 		},
 		hear(id, text, now) {
 			const s = staff.find(o => o.w.id === id);

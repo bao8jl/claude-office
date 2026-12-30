@@ -15,6 +15,8 @@ pub struct Change {
     path: String,
     added: u32,
     removed: u32,
+    /// Chưa từng lưu vào Git; cả thư mục mới thì chỉ có một dòng.
+    fresh: bool,
 }
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -62,7 +64,7 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
 pub fn look(cwd: &str) -> Project {
     let at = Path::new(cwd);
     let git = || {
-        let status = git(at, &["status", "--porcelain=v2", "--branch", "-z"])?;
+        let status = git(at, &["status", "--porcelain=v2", "--branch", "-z", "--", "."])?;
         let (mut branch, mut ahead) = (String::new(), 0);
         let mut files: Vec<Change> = Vec::new();
         let mut parts = status.split('\0');
@@ -86,7 +88,7 @@ pub fn look(cwd: &str) -> Project {
                 _ => None,
             };
             if let Some(p) = path {
-                files.push(Change { path: p.to_string(), added: 0, removed: 0 });
+                files.push(Change { path: p.trim_end_matches('/').to_string(), added: 0, removed: 0, fresh: l.starts_with('?') });
             }
         }
         for l in git(at, &["diff", "--numstat", "-z", "HEAD"]).unwrap_or_default().split('\0') {
@@ -125,10 +127,12 @@ mod tests {
         run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "Lưu đầu"]);
         std::fs::write(d.join("a.txt"), "hai\nba\n").unwrap();
         std::fs::write(d.join("tiếng việt.txt"), "x").unwrap();
+        std::fs::create_dir(d.join("mới")).unwrap();
+        std::fs::write(d.join("mới/b.txt"), "x").unwrap();
         let g = look(d.to_str().unwrap()).git.unwrap();
-        assert_eq!((g.branch.as_str(), g.last_commit.as_str(), g.files.len()), ("chinh", "Lưu đầu", 2));
+        assert_eq!((g.branch.as_str(), g.last_commit.as_str(), g.files.len()), ("chinh", "Lưu đầu", 3));
         assert_eq!((g.files[0].added, g.files[0].removed), (2, 1));
-        assert!(g.files.iter().all(|f| Path::new(&f.path).is_file()), "{:?}", g.files);
+        assert!(g.files.iter().all(|f| Path::new(&f.path).exists() && !f.path.ends_with('\\') && f.fresh != f.path.ends_with("a.txt")), "{:?}", g.files);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

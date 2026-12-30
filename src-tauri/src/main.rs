@@ -214,6 +214,9 @@ fn open_file(shared: State<Shared>, path: String) -> Result<(), String> {
     let last = shared.last.lock().unwrap();
     let inside = |cwd: &str| !cwd.is_empty() && path.to_lowercase().starts_with(&(cwd.trim_end_matches('\\').to_lowercase() + "\\")) && !path.contains("..");
     let w = last.workers.iter().find(|w| w.files.iter().any(|f| same(&f.path)) || inside(&w.cwd)).ok_or("File này không thuộc dự án nào đang mở")?;
+    if at.is_absolute() && at.is_dir() {
+        return explore(&path);
+    }
     if !at.is_absolute() || !at.is_file() {
         return Err("File này không còn nữa".into());
     }
@@ -234,7 +237,10 @@ fn open_folder(app: AppHandle, id: String) -> Result<(), String> {
     if !std::path::Path::new(&cwd).is_dir() {
         return Err("Thư mục này không còn nữa".into());
     }
-    std::process::Command::new("explorer.exe").arg(cwd).spawn().map(|_| ()).map_err(|e| format!("Không mở được: {e}"))
+    explore(&cwd)
+}
+fn explore(dir: &str) -> Result<(), String> {
+    std::process::Command::new("explorer.exe").arg(dir).spawn().map(|_| ()).map_err(|e| format!("Không mở được: {e}"))
 }
 #[tauri::command]
 async fn project(app: AppHandle, id: String) -> Result<project::Project, String> {
