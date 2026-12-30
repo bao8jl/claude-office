@@ -168,13 +168,22 @@ fn save(settings: Value) -> Result<(), String> {
 /// Mỗi lúc một tin, để hai tin không chen chữ của nhau trong ô chat.
 static ONE: Mutex<()> = Mutex::new(());
 async fn with_session(app: AppHandle, id: String, job: impl FnOnce(&send::Target) -> Result<(), String> + Send + 'static) -> Result<(), String> {
-    let w = app.state::<Shared>().last.lock().unwrap().workers.iter().find(|w| w.id == id).cloned().ok_or("Nhân viên này vừa ra về")?;
+    let silent = |w: &Worker| w.rscode && w.chat.is_empty() && w.steps.is_empty() && w.tokens == 0;
+    let (w, fresh) = {
+        let last = app.state::<Shared>().last.lock().unwrap().workers.clone();
+        let w = last.iter().find(|w| w.id == id).cloned().ok_or("Nhân viên này vừa ra về")?;
+        let fresh = silent(&w);
+        if fresh && last.iter().filter(|o| silent(o)).count() > 1 {
+            return Err("Đang có mấy phiên mới chưa có tên nên em không dám đoán. Sếp nhắn câu đầu bên RSCode giúp em".into());
+        }
+        (w, fresh)
+    };
     if !w.rscode {
         return Err("Phiên này không mở trong RSCode nên không nhắn từ đây được".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        job(&send::Target { pid: w.pid, id: w.id, name: w.tab })
+        job(&send::Target { pid: w.pid, id: w.id, name: w.tab, fresh })
     }).await.map_err(|e| format!("Gửi bị hỏng giữa chừng: {e}"))?
 }
 #[tauri::command]
@@ -200,7 +209,7 @@ fn open_file(shared: State<Shared>, path: String) -> Result<(), String> {
     if !at.is_absolute() || !at.is_file() {
         return Err("File này không còn nữa".into());
     }
-    let exe = last.workers.iter().chain([w]).find_map(|w| send::editor_of(w.pid)).and_then(win::image).ok_or("Không thấy RSCode đang mở")?;
+    let exe = [w].into_iter().chain(last.workers.iter()).find_map(|w| send::editor_of(w.pid)).and_then(win::image).ok_or("Không thấy RSCode đang mở")?;
     std::process::Command::new(&exe)
         .arg(exe.with_file_name("resources").join("app\\out\\cli.js"))
         .arg("-g").arg(&at)

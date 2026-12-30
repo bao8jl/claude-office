@@ -121,6 +121,10 @@ impl Day {
         }
         self.last_at = self.last_at.max(at);
         if assistant && is(b"\"stop_reason\":\"end_turn\"") && is(b"\"type\":\"text\"") {
+            // Lời nhờ nằm ở hôm trước hoặc ngoài phần đã đọc: vẫn biết được dự án.
+            if self.project.is_empty() {
+                self.project = project_name(serde_json::from_slice::<serde_json::Value>(l).unwrap_or_default()["cwd"].as_str().unwrap_or(""));
+            }
             // Trả lời thêm mà sếp chưa nhờ gì mới thì vẫn là việc cũ.
             let (ms, project) = (self.work_ms - self.from, self.project.clone());
             match self.jobs.last_mut().filter(|_| !self.fresh) {

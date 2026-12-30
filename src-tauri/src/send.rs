@@ -18,11 +18,14 @@ pub struct Target {
     pub id: String,
     /// Tên phiên, cũng là tên tab trong RSCode.
     pub name: String,
+    /// Phiên vừa mở chưa nói câu nào: chưa có trong danh sách phiên, tab còn mang tên chung.
+    pub fresh: bool,
 }
 type R<T> = Result<T, String>;
 type El = IUIAutomationElement;
 
 const LOST: &str = "Không thấy phiên này trong RSCode. Sếp mở tab của nó lên rồi gửi lại";
+const UNTITLED: &str = "Claude Code";
 pub const WAITING: &str = "Phiên đang chờ sếp trả lời ngay trong RSCode (duyệt quyền hoặc chọn câu trả lời), xong mới nhắn tiếp được";
 pub const MAX: usize = 20_000;
 
@@ -41,6 +44,11 @@ fn same_tab(tab: &str, name: &str) -> bool {
     tab == name || tab.strip_suffix('…').is_some_and(|t| t.chars().count() > 8 && name.starts_with(t.trim_end()))
 }
 
+/// Mốc thời gian từng bước, chỉ khi chạy thử.
+fn mark(_what: &str) {
+    #[cfg(test)]
+    println!("{:>5} {_what}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100_000);
+}
 fn until<T>(ms: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {
     let end = Instant::now() + Duration::from_millis(ms);
     loop {
@@ -167,6 +175,18 @@ fn open(ui: &Ui, t: &Target) -> R<(Shown, El)> {
     if list.is_empty() {
         return Err("Phiên này không mở trong RSCode".into());
     }
+    if t.fresh {
+        let mut found: Vec<(HWND, El)> = Vec::new();
+        for h in list {
+            let Ok(root) = (unsafe { ui.0.ElementFromHandle(h) }) else { continue };
+            found.extend(ui.tabs(&root, UNTITLED).into_iter().filter(|d| unsafe { !d.CurrentIsOffscreen().is_ok_and(|o| o.as_bool()) }).map(|d| (h, d)));
+        }
+        return match found.pop() {
+            Some((h, d)) if found.is_empty() => Ok((Shown::new(h), d)),
+            Some(_) => Err("RSCode đang mở mấy phiên mới chưa có tên nên em không dám đoán. Sếp nhắn câu đầu bên đó giúp em".into()),
+            None => Err(LOST.into()),
+        };
+    }
     let key = format!("sessions-list-row-{}", t.id);
     let list: Vec<(HWND, El)> = list.into_iter().filter_map(|h| unsafe { ui.0.ElementFromHandle(h).ok().map(|e| (h, e)) }).collect();
     let row = |root: &El| ui.all(root, UIA_AutomationIdPropertyId, &key).into_iter().next();
@@ -177,6 +197,7 @@ fn open(ui: &Ui, t: &Target) -> R<(Shown, El)> {
         })
     });
     let (h, root) = &list[at.ok_or(LOST)?];
+    mark("thấy cửa sổ");
     let shown = Shown::new(*h);
     let pressed = row(root).is_some_and(|r| press(&r));
     let mut many = false;
@@ -216,7 +237,9 @@ pub fn deliver(t: &Target, text: &str) -> R<()> {
             let _ = SetForegroundWindow(front);
         }
     };
+    mark("mở được tab");
     let done = write(&ui, &chat, &text);
+    mark("xong");
     back();
     done
 }
@@ -279,7 +302,7 @@ fn write(ui: &Ui, chat: &El, text: &str) -> R<()> {
         let _ = PostMessageW(Some(hwnd), WM_KEYUP, WPARAM(0x08), LPARAM(0xC00E_0001u32 as isize));
     };
     let fill = |s: &str| {
-        let ok = focus() && unsafe { value.SetValue(&BSTR::from(s)) }.is_ok() && here();
+        let ok = focus() && { mark("có con trỏ"); true } && unsafe { value.SetValue(&BSTR::from(s)) }.is_ok() && here();
         if ok {
             nudge();
         }
@@ -310,7 +333,16 @@ fn write(ui: &Ui, chat: &El, text: &str) -> R<()> {
         fill(text)
     };
     // Nút Gửi chưa sáng nghĩa là chưa có gì được gửi, nên làm lại lượt nữa vẫn an toàn.
-    let button = (0..3).find_map(|_| if put() { until(2000 + text.len() as u64, || send().filter(|_| read().trim() == text)) } else { None });
+    mark("sẵn sàng gõ");
+    let lit = || send().filter(|_| read().trim() == text);
+    let button = (0..3).find_map(|_| {
+        if !put() {
+            return None;
+        }
+        // Cửa sổ vừa được gọi lên có thể nuốt mất phím đầu: chưa thấy nút sáng thì gõ nhắc lại.
+        (0..12).find_map(|_| until(180 + text.len() as u64 / 4, lit).or_else(|| { if focus() { nudge(); } None }))
+    });
+    mark("nút sáng");
     if let Some(b) = button {
         if press(&b) {
             if until(8000, || (read().trim() != text).then_some(())).is_some() {
@@ -373,8 +405,9 @@ mod tests {
     #[ignore]
     fn real() {
         let v = |k: &str| std::env::var(k).unwrap_or_default();
-        let t = Target { pid: v("THU_PID").parse().unwrap(), id: v("THU_ID"), name: v("THU_TEN") };
+        let t = Target { pid: v("THU_PID").parse().unwrap(), id: v("THU_ID"), name: v("THU_TEN"), fresh: false };
         let at = Instant::now();
+        mark("bắt đầu");
         let r = if v("THU_CHU").is_empty() { reveal(&t) } else { deliver(&t, &v("THU_CHU")) };
         println!("{r:?} sau {:?}", at.elapsed());
     }
