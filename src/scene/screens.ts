@@ -4,6 +4,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ScreenKind } from "../contract.ts";
 import { COLS, deskPos } from "../sim/layout.ts";
 import { MONITOR, Quads, ROUND, sparkShape } from "./furniture.ts";
+import { trim } from "./geo.ts";
 import { C } from "./palette.ts";
 
 /** Màu màn hình theo loại việc. */
@@ -19,7 +20,7 @@ export function makeScreens(blob: THREE.Texture): Screens {
 	// Viền sáng: thanh mỏng ló ra ở mép trên và hai bên, nằm sau vỏ.
 	const bar = (sx: number, sy: number, x: number, y: number) => new THREE.BoxGeometry(sx, sy, 0.02).translate(x, y, 0);
 	const rim = new THREE.InstancedMesh(mergeGeometries([bar(w, 0.05, 0, h / 2 - 0.025), bar(0.05, h, w / 2 - 0.025, 0), bar(0.05, h, 0.025 - w / 2, 0)], false)!, glowing, MAX);
-	const badge = new THREE.InstancedMesh(sparkShape(0.125), glowing, MAX);
+	const badge = new THREE.InstancedMesh(trim(sparkShape(0.125).toNonIndexed()), glowing, MAX);
 	// Ánh hắt: một quầng nằm trên phần mặt bàn phía người ngồi, một quầng phủ lên ngực và mặt họ (dựng nghiêng về phía camera).
 	const [u0, , u1] = ROUND, u = (k: number) => u0 + (u1 - u0) * k, k = Math.SQRT1_2 * 0.62, px = 0.24, pz = -0.36;
 	const light = new Quads().add([[-1.05, 0, 0.56], [0.9, 0, 0.56], [0.9, 0, -0.2], [-1.05, 0, -0.2]], [u(0.04), 0.1, u(0.92), 0.8])

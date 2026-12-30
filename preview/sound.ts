@@ -1,107 +1,91 @@
-// Đo từng tiếng trên OfflineAudioContext: đỉnh, hai đầu, tần số, độ to; và kiểm tra tắt tiếng thì không tốn gì.
-import { makeBus, makeKeyboard, makeSound, SOUNDS, type Bus } from "../src/sound.ts";
+// Nút nghe từng tiếng, bảng đo từng tệp sau khi trình duyệt giải nén, và `live()` chạy thử thật.
+import type { SoundName } from "../src/contract.ts";
+import { GAPS, makeKeyboard, makeSound, PAD, takes } from "../src/sound.ts";
 
-const RATE = 44100, N = 16384;
-function fft(re: Float64Array, im: Float64Array) {
-	const n = re.length;
-	for (let i = 1, j = 0; i < n; i++) {
-		let b = n >> 1;
-		for (; j & b; b >>= 1) j ^= b;
-		j ^= b;
-		if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+const RATE = 48000, BEDS = ["morning", "day", "night"], db = (x: number) => (20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
+const $ = (id: string) => document.getElementById(id)!;
+const button = (at: string, text: string, go: () => void) => { const b = document.createElement("button"); b.textContent = text; b.onclick = go; $(at).append(b); };
+const wait = (s: number) => new Promise(r => setTimeout(r, s * 1000));
+
+const sound = makeSound();
+let people = 0;
+for (const n of Object.keys(GAPS) as SoundName[]) button("play", n, () => sound.play(n));
+for (const n of [0, 1, 3, 8]) button("type", `${n} người`, () => { people = n; });
+for (const [n, h] of [["sáng 7 giờ", 7], ["trưa 12 giờ", 12], ["đêm 21 giờ", 21], ["tắt", -1]] as const) button("bed", n, () => sound.ambience(h, h >= 0));
+$("volume").oninput = e => sound.setVolume(+(e.target as HTMLInputElement).value);
+$("music").oninput = e => sound.setMusic(+(e.target as HTMLInputElement).value);
+setInterval(() => sound.typing(people, 1 / 30), 1000 / 30);
+
+/** Độ to có trọng số K (như LUFS): đoạn 0,1 giây to nhất và cả tệp. */
+async function measure(url: string, name: string) {
+	const raw = await (await fetch(url)).arrayBuffer(), size = raw.byteLength;
+	const b = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(raw), d = b.getChannelData(0);
+	const o = new OfflineAudioContext(1, b.length, RATE), s = new AudioBufferSourceNode(o, { buffer: b });
+	s.connect(new IIRFilterNode(o, { feedforward: [1.53512485958697, -2.69169618940638, 1.19839281085285], feedback: [1, -1.69065929318241, 0.73248077421585] }))
+		.connect(new IIRFilterNode(o, { feedforward: [1, -2, 1], feedback: [1, -1.99004745483398, 0.99007225036621] })).connect(o.destination);
+	s.start();
+	const k = (await o.startRendering()).getChannelData(0), n = RATE / 10;
+	let sum = 0, most = 0, all = 0, peak = 0;
+	for (let i = 0; i < k.length; i++) { const p = k[i] ** 2; all += p; sum += p - (i >= n ? k[i - n] ** 2 : 0); most = Math.max(most, sum); peak = Math.max(peak, Math.abs(d[i])); }
+	const row = { file: url.split("/").pop()!.split("?")[0], sec: +b.duration.toFixed(3), kb: +(size / 1024).toFixed(1), loud: +(10 * Math.log10(most / n + 1e-12) - 0.691).toFixed(1), whole: +(10 * Math.log10(all / k.length + 1e-12) - 0.691).toFixed(1), peak: +db(peak), first: Math.abs(d[0]), last: Math.abs(d[d.length - 1]), seam: "" };
+	if (BEDS.includes(name)) {
+		// Mối nối: 0,1 giây quanh điểm quay lại phải trùng khớp với 0,1 giây quanh điểm bắt đầu.
+		const from = Math.round(PAD * RATE), to = Math.round((b.duration - PAD) * RATE), m = 4000;
+		let diff = 0, rms = 0;
+		for (let i = -m; i < m; i++) { diff += (d[from + i] - d[to + i]) ** 2; rms += d[from + i] ** 2; }
+		row.seam = `lệch ${db(Math.sqrt(diff / rms))} dB, nhảy ${(Math.abs(d[to - 1] - d[from]) / Math.sqrt(rms / m / 2)).toFixed(2)} lần mức nền`;
 	}
-	for (let len = 2; len <= n; len <<= 1) for (let i = 0; i < n; i += len) for (let k = 0; k < len / 2; k++) {
-		const a = (-2 * Math.PI * k) / len, c = Math.cos(a), s = Math.sin(a), u = i + k, v = u + len / 2;
-		const x = re[v] * c - im[v] * s, y = re[v] * s + im[v] * c;
-		re[v] = re[u] - x; im[v] = im[u] - y; re[u] += x; im[u] += y;
-	}
+	return row;
 }
-/** Trọng số A: tai nghe kém ở tần số thấp. */
-const ear = (f: number) => { const q = f * f; return 1.2589 * (148693636 * q * q) / ((q + 424.36) * Math.sqrt((q + 11599.29) * (q + 544496.41)) * (q + 148693636)); };
-function measure(l: Float32Array, r: Float32Array) {
-	const d = l.map((v, i) => (Math.abs(v) > Math.abs(r[i]) ? v : r[i]));
-	let peak = 0, end = 0, jump = 0;
-	d.forEach((v, i) => { peak = Math.max(peak, Math.abs(v)); if (Math.abs(v) > 0.0005) end = i; });
-	const start = d.findIndex(v => Math.abs(v) > 0.0005);
-	for (let i = 1; i < d.length; i++) jump = Math.max(jump, Math.abs(d[i] - d[i - 1]));
-	let loud = 0, sum = 0, all = 0, top = 0, dominant = 0;
-	const power = new Float64Array(N / 2);
-	for (let at = 0; at === 0 || at + N <= d.length; at += N / 4) {
-		const re = new Float64Array(N), im = new Float64Array(N);
-		for (let i = 0; i < N; i++) re[i] = d[at + i] ?? 0;
-		fft(re, im);
-		let e = 0;
-		for (let k = 1; k < N / 2; k++) { const p = re[k] ** 2 + im[k] ** 2; power[k] += p; e += p * ear((k * RATE) / N) ** 2; }
-		loud = Math.max(loud, (2 * e) / N / N);
-	}
-	power.forEach((p, k) => { const f = (k * RATE) / N; sum += p * f; all += p; if (p > top) { top = p; dominant = f; } });
-	return { peak, start: start / RATE, end: end / RATE, first: Math.abs(d[0]), last: Math.abs(d[d.length - 1]), jump, dominant, centroid: sum / all, loud: 10 * Math.log10(loud) };
+const rows: Awaited<ReturnType<typeof measure>>[] = [];
+for (const n of [...Object.keys(GAPS), "key", ...BEDS, "music"]) for (const url of takes(n)) {
+	const r = await measure(url, n);
+	rows.push(r);
+	button("files", r.file, () => new Audio(url).play());
 }
-async function render(seconds: number, play: (b: Bus) => void, volume = 1) {
-	const c = new OfflineAudioContext(2, Math.ceil(seconds * RATE), RATE), b = makeBus(c);
-	b.volume.gain.value = volume;
-	play(b);
-	const out = await c.startRendering();
-	return [out.getChannelData(0), out.getChannelData(1)] as const;
-}
-const typed = (people: number, seconds: number, fps = 30) => (b: Bus) => { const k = makeKeyboard(); for (let i = 0; i < seconds * fps; i++) k(b, i / fps, people, 1 / fps); };
+$("table").innerHTML = "<tr><th>tệp<th>giây<th>KB<th>to nhất<th>cả tệp<th>đỉnh<th>mẫu đầu<th>mẫu cuối<th>mối nối</tr>" + rows.map(r => `<tr class="${r.peak > -3 || (!r.seam && Math.max(r.first, r.last) > 0.003) ? "bad" : ""}"><td>${r.file}<td>${r.sec}<td>${r.kb}<td>${r.loud}<td>${r.whole}<td>${r.peak}<td>${r.first.toFixed(4)}<td>${r.last.toFixed(4)}<td>${r.seam}</tr>`).join("");
 
-const rows: Record<string, ReturnType<typeof measure>> = {}, table = document.querySelector<HTMLTableElement>("#table")!;
-for (const [name, s] of Object.entries(SOUNDS)) rows[name] = measure(...await render(s.dur + 0.25, b => s.play(b, 0.02)));
-for (const n of [1, 3, 8, 15]) rows[`typing ${n}`] = measure(...await render(12, typed(n, 11.5)));
-rows["all at once"] = measure(...await render(4, b => { for (const s of Object.values(SOUNDS)) s.play(b, 0.02); typed(9, 3)(b); }));
-const keep = (x: number, n = 3) => Number(x.toFixed(n));
-table.innerHTML = "<tr><th>tiếng<th>đỉnh<th>bắt đầu s<th>hết s<th>mẫu đầu<th>mẫu cuối<th>nhảy lớn nhất<th>tần số chính<th>trọng tâm phổ<th>độ to dBA</tr>" + Object.entries(rows).map(([n, m]) =>
-	`<tr class="${m.peak >= 0.9 || m.first > 0.001 || m.last > 0.001 ? "bad" : ""}"><td>${n}<td>${keep(m.peak)}<td>${keep(m.start)}<td>${keep(m.end, 2)}<td>${keep(m.first, 5)}<td>${keep(m.last, 5)}<td>${keep(m.jump)}<td>${Math.round(m.dominant)}<td>${Math.round(m.centroid)}<td>${keep(m.loud, 1)}</tr>`).join("");
-
-const counts: Record<string, number[]> = {};
-for (const n of [1, 3, 8]) for (const fps of [10, 30, 60]) {
-	let keys = 0; const k = makeKeyboard(), fake = { c: new OfflineAudioContext(1, 1, RATE), keys: [] } as unknown as Bus;
-	const real = AudioScheduledSourceNode.prototype.start;
-	AudioBufferSourceNode.prototype.start = function () { keys++; };
-	try { fake.mix = fake.c.createGain(); fake.keys = [1, 1, 1, 1].map(() => fake.c.createBuffer(1, 1, RATE)); for (let i = 0; i < 300 * fps; i++) k(fake, 0, n, 1 / fps); } finally { AudioBufferSourceNode.prototype.start = real as never; }
-	(counts[`${n} người`] ??= []).push(keep(keys / 300, 2));
-}
-const silent = measure(...await render(2, b => SOUNDS.bell.play(b, 0.02), 0)).peak;
-
-/** Chạy thật: đếm AudioContext và nút âm thanh được tạo. */
+/** Chạy thật với AudioContext thật: đếm số tiếng phát ra, đo mức ra loa, và xem loa có ngủ không. */
 async function live() {
-	const made: AudioContext[] = [], Real = window.AudioContext, wait = (s: number) => new Promise(r => setTimeout(r, s * 1000));
-	let nodes = 0;
-	const start = AudioScheduledSourceNode.prototype.start;
-	AudioScheduledSourceNode.prototype.start = function (...a) { nodes++; return start.apply(this, a); };
-	const bufferStart = AudioBufferSourceNode.prototype.start;
-	AudioBufferSourceNode.prototype.start = function (...a) { nodes++; return bufferStart.apply(this, a); };
+	const Real = window.AudioContext, made: AudioContext[] = [], meters: AnalyserNode[] = [], tunes: HTMLAudioElement[] = [], RealAudio = window.Audio;
+	let started = 0;
+	const begin = AudioBufferSourceNode.prototype.start, link = AudioNode.prototype.connect;
+	AudioBufferSourceNode.prototype.start = function (...a) { started++; return begin.apply(this, a); };
+	AudioNode.prototype.connect = function (this: AudioNode, to: AudioNode, ...a: number[]) { if (to instanceof AudioDestinationNode && made.includes(this.context as AudioContext)) { const m = new AnalyserNode(this.context, { fftSize: 32768 }); meters.push(m); link.call(this, m); } return link.call(this, to, ...a); } as never;
 	window.AudioContext = class extends Real { constructor(o?: AudioContextOptions) { super(o); made.push(this); } };
-	const out: Record<string, unknown> = {}, s = makeSound(), since = () => { const n = nodes; nodes = 0; return n; };
-	s.setVolume(0); s.bell(); for (let i = 0; i < 90; i++) s.typing(5, 1 / 30);
-	out.muted = { contexts: made.length, nodes: since() };
-	s.setVolume(0.6); for (let i = 0; i < 90; i++) s.typing(0, 1 / 30);
-	out.nobodyTypes = { contexts: made.length, nodes: since() };
-	for (let i = 0; i < 5; i++) s.bell();
-	await wait(0.4);
-	out.fiveBells = { contexts: made.length, state: made[0]?.state, nodes: since() };
-	for (let i = 0; i < 60; i++) { s.typing(2, 1 / 30); await wait(1 / 60); }
-	out.typing = { nodes: since() };
-	s.setVolume(0); await wait(0.4);
-	out.mutedAgain = { state: made[0]?.state };
-	s.setVolume(0.6); s.click(); await wait(0.3);
-	out.back = { state: made[0]?.state, nodes: since() };
-	s.setVolume(0); s.setVolume(0.6); s.click(); await wait(0.4);
-	out.quickToggle = { state: made[0]?.state, nodes: since() };
-	await wait(2.5);
-	out.quiet = { state: made[0]?.state, contexts: made.length };
-	window.AudioContext = Real;
+	window.Audio = class extends RealAudio { constructor() { super(); tunes.push(this); } };
+	const s = makeSound(), out: Record<string, unknown> = {}, count = () => { const n = started; started = 0; return n; };
+	const level = () => { const d = new Float32Array(32768); meters[0]?.getFloatTimeDomainData(d); return db(Math.max(...d.map(Math.abs))); };
+	s.setVolume(0); s.play("bell"); s.ambience(12, true); for (let i = 0; i < 90; i++) s.typing(5, 1 / 30);
+	out.tatTieng = { loa: made.length, tieng: count() };
+	s.setVolume(0.5); for (let i = 0; i < 5; i++) s.play("bell");
+	await wait(0.6);
+	out.namChuongCungLuc = { tieng: count(), dinh: level(), loa: made[0]?.state };
+	await wait(2);
+	const each: Record<string, unknown> = {};
+	for (const n of Object.keys(GAPS) as SoundName[]) { if (n === "bell") continue; s.play(n); await wait(0.65); each[n] = [count(), level()]; }
+	out.tungTieng = each;
+	await wait(5);
+	for (let i = 0; i < 120; i++) { s.typing(8, 1 / 30); await wait(1 / 60); }
+	out.go = { tieng: count(), dinh: level() };
+	await wait(3);
+	out.im = made[0].state;
+	for (const h of [7, 12, 21]) { s.ambience(h, true); s.ambience(h, true); await wait(6); out[`nen${h}`] = { tieng: count(), dinh: level(), loa: made[0].state }; }
+	s.ambience(21, false); await wait(3.2);
+	out.anApp = made[0].state;
+	s.ambience(21, true); await wait(0.2); s.setVolume(0); await wait(0.6);
+	out.tatHan = made[0].state;
+	s.setVolume(0.5); s.setMusic(0.5); await wait(3);
+	out.nhac = { dangPhat: tunes[0] && !tunes[0].paused, muc: tunes[0]?.volume, giay: tunes[0]?.currentTime };
+	// Tua nhanh tới hết bản: máy chủ trong app không cho nhảy thẳng tới cuối tệp.
+	const first = tunes[0].src; tunes[0].playbackRate = 12; await wait(9);
+	out.sangBan = { doiBan: tunes[0].src !== first, dangPhat: !tunes[0].paused };
+	s.setMusic(0); await wait(2);
+	out.tatNhac = { conTep: tunes[0].hasAttribute("src") };
+	const keys: Record<string, number[]> = {};
+	for (const n of [1, 3, 8]) keys[n] = [10, 30, 60].map(fps => { let hits = 0; const k = makeKeyboard(); for (let i = 0; i < 300 * fps; i++) k(n, 1 / fps, () => hits++); return +(hits / 300).toFixed(2); });
+	out.phimMoiGiay = keys;
+	window.AudioContext = Real; window.Audio = RealAudio; AudioBufferSourceNode.prototype.start = begin; AudioNode.prototype.connect = link;
 	return out;
 }
-document.querySelector("#log")!.textContent = `phím mỗi giây ở 10/30/60 hình: ${JSON.stringify(counts)}\nâm lượng 0, đỉnh: ${silent}`;
-const sound = makeSound(), bar = document.querySelector("#play")!;
-let people = 0;
-for (const name of [...Object.keys(SOUNDS), "typing 0", "typing 1", "typing 3", "typing 8"]) {
-	const b = document.createElement("button");
-	b.textContent = name;
-	b.onclick = () => name.startsWith("typing") ? people = Number(name.slice(7)) : sound[name as keyof typeof SOUNDS]();
-	bar.append(b);
-}
-setInterval(() => sound.typing(people, 1 / 30), 1000 / 30);
 Object.assign(window, { rows, live, ready: true });

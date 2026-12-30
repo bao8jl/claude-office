@@ -35,6 +35,8 @@ struct Office {
     workers: Vec<Worker>,
     stats: stats::Stats,
     visible: bool,
+    /// Sếp rời máy: tắt tiếng nền, kẻo Windows tưởng đang nghe nhạc mà không chịu ngủ.
+    away: bool,
     journal: Vec<stats::Done>,
 }
 
@@ -80,7 +82,7 @@ fn watch(app: AppHandle) {
         loop {
             let shared = app.state::<Shared>();
             let (stats, journal) = shared.stats.lock().unwrap().clone();
-            let office = Office { workers: reader.scan(&win::alive), stats, journal, visible: visible(&app) };
+            let office = Office { workers: reader.scan(&win::alive), stats, journal, visible: visible(&app), away: win::untouched() > 300_000 };
             // Che thoáng qua khi đổi cửa sổ thì chưa dọn.
             unseen = if office.visible { 0 } else { unseen + 1 };
             if slimmed != (unseen > 40) {

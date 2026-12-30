@@ -1,13 +1,18 @@
 // Bộ não văn phòng: ai ở đâu, đi đâu, làm động tác gì. Không dính gì tới đồ họa nên kiểm tra tự động được.
 import type { Action, Worker } from "../types.ts";
-import { CAT_BED, DOOR, makeLayout, Seating, type Layout, type Spot, type SpotKind } from "./layout.ts";
+import { hash } from "../scene/palette.ts";
+import { CAT_BED, DOOR, makeLayout, Seating, type Layout, type Sling, type Spot, type SpotKind } from "./layout.ts";
 import { Nav, type P } from "./nav.ts";
 
 export type Pose =
 	| "walk" | "stand" | "rest" | "think" | "flip" | "shelf" | "type" | "watch" | "globe" | "phone" | "raise" | "panic" | "stretch"
-	| "drink" | "brew" | "fill" | "sofa" | "chat" | "gaze" | "pet" | "sleep" | "nap" | "listen" | "pack" | "puzzled";
+	| "drink" | "feed" | "bench" | "chess" | "hammock" | "lounge" | "brew" | "fill" | "sofa" | "chat" | "gaze" | "pet" | "serve" | "coax" | "aim" | "throw" | "sleep" | "nap" | "listen" | "pack" | "puzzled";
+/** Món đang cầm uống: nước lọc, trà đá, trà nóng, cà phê, trà sữa, nước ngọt lon. */
+export type Drink = "water" | "icetea" | "tea" | "coffee" | "milktea" | "soda";
 export type Role = "worker" | "intern";
 type Mode = "walk" | "sitting" | "at" | "rising";
+
+interface Plan { spot: string; pose: Pose; until: number }
 
 export interface Actor {
 	id: string; role: Role; parent: string;
@@ -18,25 +23,78 @@ export interface Actor {
 	spot: Spot | null; path: P[]; leaving: boolean; gone: boolean; carry: boolean;
 	/** Còn bao nhiêu giây quay ra chào sau khi nhận tin của sếp. */
 	greet: number;
-	idleAt: number; plan: { spot: string; pose: Pose; until: number } | null;
+	drink: Drink | null;
+	/** Người đáng nhìn lúc này: bạn đang nói chuyện, người vừa đi ngang. */
+	watch: P | null; watchAt: number;
+	idleAt: number; plan: Plan | null;
+	/** Thú vui vừa chơi, để lần sau đổi món. */
+	fun: string;
+	/** Con vật đang chơi cùng. */
+	pet: Pet | null;
+	/** Đang trên võng: hình tấm vải lúc này, để thân nằm khớp. */
+	sling: Sling | null;
 	stuck: number; tries: number; ghost: number; best: number; moved: number; slide: number; edge: P; born: number;
 }
-export interface Cat { x: number; z: number; yaw: number; pose: "walk" | "sit" | "sleep" | "groom"; path: P[]; until: number; petter: string | null }
+/** Con vật chơi được với nhân viên. Mèo do sim tự ghi; chó, rùa do phần khách ghi `x, z, ready, cue, aim`, còn lại sim ghi. */
+export interface Pet {
+	id: string; kind: "cat" | "dog" | "turtle"; x: number; z: number;
+	/** Đang rảnh và người tới gần được. Có `petter` rồi thì đợi tại chỗ. */
+	ready: boolean;
+	petter: string | null; game: "pet" | "feed" | "fetch" | null;
+	/** Người ấy đã tới bên và bắt đầu chơi, từ lúc `since` (sim.t). */
+	on: boolean; since: number;
+	/** Ném bóng: lúc (sim.t) bóng rời tay phải, 0 là chưa ném; `aim` là chỗ bóng sẽ rơi, để người quay mặt về đó. */
+	cue: number; aim: P | null;
+	/** Lúc (sim.t) sếp gọi lần cuối; 0 là chưa. */
+	called: number;
+	/** Ai đã chơi với nó mấy lần, để nó quấn người quen. */
+	fond: Record<string, number>;
+}
+export interface Cat extends Pet {
+	yaw: number; pose: "walk" | "sit" | "sleep" | "groom" | "stretch" | "eat" | "purr"; path: P[]; until: number;
+	/** Đang đi làm gì: ra chỗ sếp gọi, tới với người quen. */
+	goal: "" | "boss" | "friend"; look: P | null;
+}
 export type SimEvent = { kind: "wait" | "done" | "error" | "brew" | "door" | "purr"; id: string };
 
-export const HOLD = 2, GREET = 2.2, SPEED = 2.1, NAP_AFTER = 480;
+export const HOLD = 2, GREET = 2.2, SPEED = 2.1, NAP_AFTER = 480, MAX_INTERNS = 12;
+/** Ghế bàn quay ra đón người từ bên phải; người xoay cùng ghế khi ngồi vào và khi đứng lên. */
+export const CHAIR_SIDE = 1.15;
+/** Ghế bàn của thực tập sinh: nâng cao và kéo sát bàn để tay với tới bàn phím. */
+export const KID = { up: 0.08, near: 0.1 };
 const FINISH = 3.6;
 /** Hướng từ phòng nhìn về camera (xem view.ts). */
 const CAMERA = Math.PI / 4;
 /** Động tác chậm: vẽ thưa hơn vẫn mượt, đỡ tốn máy. */
-const CALM = new Set<Pose>(["sleep", "nap", "rest", "gaze", "sofa", "drink", "watch", "think", "flip", "shelf", "globe", "brew", "fill", "puzzled", "chat", "pet", "listen", "stand"]);
+const CALM = new Set<Pose>(["sleep", "nap", "rest", "gaze", "sofa", "drink", "watch", "think", "flip", "shelf", "globe", "brew", "fill", "puzzled", "chat", "pet", "serve", "coax", "listen", "stand", "feed", "bench", "chess", "hammock", "lounge"]);
+
+/** Chỗ mèo ra ngồi khi sếp gọi. */
+const MIDDLE = { x: 11.4, z: 7 };
+const SIPS = new Set<Pose>(["drink", "brew", "fill"]);
 
 const turn = (a: number, b: number, k: number) => {
 	let d = (b - a) % (Math.PI * 2);
 	if (d > Math.PI) d -= Math.PI * 2;
 	if (d < -Math.PI) d += Math.PI * 2;
-	return a + d * k;
+	// Luôn trả về trong một vòng: để góc cộng dồn nhiều vòng thì ai đọc nó cũng quay theo mấy vòng thừa.
+	const out = a + d * k;
+	return Math.abs(out) > Math.PI ? out - Math.sign(out) * Math.PI * 2 : out;
 };
+/** Gu riêng của mỗi người, 0..1, cố định theo mã. */
+const taste = (id: string, what: string) => (hash(id + what) % 1000) / 1000;
+
+export const newPet = (id: string, kind: Pet["kind"], o: Partial<Pet> = {}): Pet => ({ id, kind, x: 0, z: 0, ready: false, petter: null, game: null, on: false, since: 0, cue: 0, aim: null, called: 0, fond: {}, ...o });
+export const newCat = (o: Partial<Cat> = {}): Cat => ({ ...newPet("cat", "cat"), x: CAT_BED.x, z: CAT_BED.z, yaw: 2, pose: "sleep", path: [], until: 6, goal: "", look: null, ...o });
+/** Bát ăn của chó. */
+export const DOG_BOWL: P = { x: 21.55, z: 5.85 };
+const APART = { cat: 0.8, dog: 0.75, turtle: 0.75 }, PLAY = { pet: 13, feed: 15, fetch: 30 };
+const GAMES: Record<Pet["kind"], NonNullable<Pet["game"]>[]> = { cat: ["pet", "pet", "feed"], dog: ["pet", "feed", "fetch", "fetch"], turtle: ["pet", "feed"] };
+
+/** Một người đứng yên chưa có việc; dùng cho nhân viên và cho cả khách. */
+export const newActor = (id: string, o: Partial<Actor> = {}): Actor => ({
+	id, role: "worker", parent: id, x: 0, z: 0, y: 0, yaw: 0, pose: "stand", mode: "at", shown: "idle", shownAt: 0, next: "idle", spot: null, path: [], leaving: false, gone: false, carry: false,
+	greet: 0, drink: null, watch: null, watchAt: 0, idleAt: 0, plan: null, fun: "", pet: null, sling: null, stuck: 0, tries: 0, ghost: 0, best: Infinity, moved: 0, slide: 0, edge: { x: 0, z: 0 }, born: 0, ...o,
+});
 
 export class Sim {
 	t = 0;
@@ -44,12 +102,24 @@ export class Sim {
 	layout: Layout = makeLayout(1);
 	nav = new Nav(this.layout);
 	actors = new Map<string, Actor>();
-	cat: Cat = { x: CAT_BED.x, z: CAT_BED.z, yaw: 2, pose: "sleep", path: [], until: 6, petter: null };
+	cat = newCat();
+	pets = new Map<string, Pet>([["cat", this.cat]]);
 	events: SimEvent[] = [];
+	/** Khách và con vật đang có mặt: nhân viên không né họ, chỉ ngó theo. Phần khách tự điền. */
+	visitors: P[] = [];
 	/** Tăng mỗi lần mặt bằng hay khu dự án đổi, để phần vẽ dựng lại phòng. */
 	version = 0;
+	/** Có khách đang ở sát cửa: phần khách ghi, phần phòng đọc để mở cửa. */
+	doorway = false;
+	/** Hình tấm võng lúc này; vải và người nằm đọc chung. */
+	sling: Sling = { along: 0, across: 0, leg: 0 };
 	rand: () => number;
+	/** Giờ trong ngày (0..24), chỉ để chọn đồ uống; null là không biết. */
+	private hour: number | null = null;
 	private first = true;
+	/** Dùng lại mỗi bước để khỏi cấp phát. */
+	private list: Actor[] = [];
+	private wish: { spot: Spot | null; pose: Pose } = { spot: null, pose: "stand" };
 
 	constructor(rand: () => number = Math.random) { this.rand = rand; }
 
@@ -64,13 +134,11 @@ export class Sim {
 
 	private spawn(id: string, role: Role, parent: string): Actor {
 		const waiting = [...this.actors.values()].filter(a => a.x < -0.3).length;
-		const a: Actor = {
-			id, role, parent, x: -0.7 - (waiting % 3) * 0.55, z: DOOR.z + ((waiting % 2) - 0.5) * 0.4, y: 0, yaw: Math.PI / 2, pose: "stand", mode: "at",
-			shown: "idle", shownAt: this.t, next: "idle", spot: null, path: [], leaving: false, gone: false, carry: false, greet: 0,
-			idleAt: this.t, plan: null, stuck: 0, tries: 0, ghost: 0, best: Infinity, moved: 0, slide: 0, edge: { x: 0, z: 0 }, born: this.t,
-		};
+		const a = newActor(id, { role, parent, x: -0.7 - (waiting % 3) * 0.55, z: DOOR.z + ((waiting % 2) - 0.5) * 0.4, yaw: Math.PI / 2, shownAt: this.t, idleAt: this.t, born: this.t });
 		this.actors.set(id, a);
 		this.events.push({ kind: "door", id });
+		// Người quen tới thì mèo ra cửa đón.
+		if (this.cat.fond[id] && !this.cat.petter && this.cat.goal !== "boss") { this.cat.pose = "sit"; this.send("friend", { x: 1.7, z: DOOR.z + 1.1 }); }
 		return a;
 	}
 
@@ -79,47 +147,50 @@ export class Sim {
 	}
 
 	/** Nhận tình hình thật. Lần đầu: ai đang có sẵn thì ngồi luôn ở bàn. */
-	update(workers: Worker[], nowMs: number) {
-		let changed = false;
+	update(workers: Worker[], nowMs: number, hour: number | null = null) {
+		this.hour = hour;
 		const ids = new Set<string>();
 		for (const w of [...workers].sort((a, b) => (this.first ? a.project.localeCompare(b.project) : 0))) {
+			const a = this.staff(w.id, "worker", w.id, w.project, w.action);
 			ids.add(w.id);
-			let a = this.actors.get(w.id);
-			if (a?.leaving) { a.leaving = a.carry = false; a.next = w.action; }
-			if (!a || this.seats.of(w.id) === undefined) {
-				this.seats.take(w.id, w.project);
-				if (this.seats.rows !== this.layout.rows) this.relayout();
-				changed = true;
-			}
-			if (!a) {
-				a = this.spawn(w.id, "worker", w.id);
-				if (this.first) {
-					this.place(a, this.layout.spots.get(`desk${this.seats.of(w.id)}`)!);
-					a.shown = w.action; a.shownAt = this.t - HOLD;
-				}
-			}
-			a.next = w.action;
 			if (w.action === "idle" && w.idleSince > 0) a.idleAt = this.t - Math.max(0, nowMs - w.idleSince) / 1000;
-			for (const i of w.interns.slice(0, 8)) {
+			for (const i of w.interns.slice(0, MAX_INTERNS)) {
 				ids.add(i.id);
-				const known = this.actors.get(i.id);
-				if (!known) {
-					const n = this.spawn(i.id, "intern", w.id);
-					if (this.first) {
-						const s = this.freeSpot("meet", n) ?? this.freeSpot("meetstand", n);
-						if (s) this.place(n, s);
-					}
-				} else if (known.leaving) known.leaving = false;
+				this.staff(i.id, "intern", w.id, w.project, i.action);
 			}
 		}
 		for (const a of this.actors.values()) {
 			if (ids.has(a.id) || a.leaving) continue;
-			a.leaving = true;
 			a.next = "leave";
+			// Thực tập sinh đang ngồi ở bàn thì được vui một nhịp rồi mới về (xem tick).
+			if (a.role === "intern" && a.mode === "at" && a.spot?.kind === "desk") continue;
+			a.leaving = true;
 			a.plan = null;
 		}
 		this.first = false;
-		if (changed) this.version++;
+	}
+
+	/** Có mặt, có bàn riêng và biết việc đang làm; thực tập sinh ngồi cùng khu với người giao việc. */
+	private staff(id: string, role: Role, parent: string, project: string, action: Action): Actor {
+		const old = this.actors.get(id);
+		if (this.seats.of(id) === undefined) {
+			this.seats.take(id, project);
+			this.relayout();
+		}
+		const a = old ?? this.spawn(id, role, parent);
+		if (a.leaving) a.leaving = a.carry = false;
+		a.next = action;
+		if (!old && this.first) {
+			this.place(a, this.layout.spots.get(`desk${this.seats.of(id)}`)!);
+			a.shown = action; a.shownAt = this.t - HOLD;
+		}
+		return a;
+	}
+
+	/** Sếp gọi con vật: mèo tự ra giữa phòng, chó và rùa do phần khách lo. */
+	call(id: string) {
+		const p = this.pets.get(id);
+		if (p) p.called = this.t;
 	}
 
 	/** Tin của sếp vừa tới tay người này. */
@@ -133,92 +204,155 @@ export class Sim {
 	}
 	private freeSpot(kind: SpotKind, a: Actor, ok: (s: Spot) => boolean = () => true): Spot | null {
 		const list = [...this.layout.spots.values()].filter(s => s.kind === kind && ok(s) && !this.holder(s.id, a));
-		if (!list.length) return null;
-		return kind === "meet" || kind === "meetstand" ? list[0] : list[Math.floor(this.rand() * list.length)];
+		return list.length ? list[Math.floor(this.rand() * list.length)] : null;
 	}
 
-	/** Người rảnh tự chọn việc cho vui. */
-	private leisure(a: Actor, desk: Spot): { spot: string; pose: Pose; until: number } {
-		const idle = this.t - a.idleAt, r = this.rand(), stay = (s: number) => this.t + s * 1.5 + this.rand() * s * 1.5;
-		if (idle > NAP_AFTER) {
-			const nap = this.rand() < 0.3 ? this.freeSpot("nap", a) : null;
-			return nap ? { spot: nap.id, pose: "nap", until: stay(400) } : { spot: desk.id, pose: "sleep", until: stay(400) };
+	/** Chọn đồ uống theo gu riêng; khuya thì ít cà phê, trưa nắng thì trà đá, trà sữa. */
+	private thirst(a: Actor): Plan | null {
+		const h = this.hour, late = h !== null && (h >= 19 || h < 5), hot = h !== null && h >= 11 && h < 16;
+		const like = (what: string) => 0.25 + 2 * taste(a.id, what) ** 2;
+		const menu: [Drink, SpotKind, Pose, number, number][] = [
+			["coffee", "coffee", "brew", 9, like("coffee") * (late ? 0.12 : h !== null && h < 11 ? 1.8 : 1.2)], ["tea", "tea", "brew", 7, like("tea") * (late ? 1.5 : 0.8)],
+			["icetea", "tea", "brew", 6, like("icetea") * (hot ? 1.6 : 0.8)], ["water", "water", "fill", 5, like("water") * (late ? 1.4 : 0.9)],
+			["milktea", "fridge", "fill", 4, like("milktea") * (hot ? 1.2 : 0.5)], ["soda", "fridge", "fill", 4, like("soda") * 0.6],
+		];
+		let left = this.rand() * menu.reduce((n, m) => n + m[4], 0);
+		const [drink, kind, pose, s] = menu.find(m => (left -= m[4]) < 0) ?? menu[3], spot = this.freeSpot(kind, a);
+		if (!spot) return null;
+		a.drink = drink;
+		return { spot: spot.id, pose, until: this.stay(s) };
+	}
+	private stay = (s: number) => this.t + s * 1.5 + this.rand() * s * 1.5;
+	/** Việc cần hai người: ghép vào người đang chờ, không thì rủ một người rảnh khác. */
+	private together(a: Actor, kind: "chat" | "chess", s: number): Plan | null {
+		const half = this.freeSpot(kind, a, o => !!this.holder(o.pair!, a)), until = this.stay(s);
+		if (half) return { spot: half.id, pose: kind, until };
+		const spot = this.freeSpot(kind, a, o => !this.holder(o.pair!, a));
+		const busy = (p: Plan | null) => p !== null && (p.spot.startsWith("pet:") || ["chat", "chess", "brew", "fill", "drink", "hammock", "lounge"].includes(p.pose));
+		const mates = this.list.filter(o => o !== a && o.role === "worker" && o.shown === "idle" && !o.leaving && !busy(o.plan) && this.t - o.idleAt < NAP_AFTER);
+		if (!spot || !mates.length) return null;
+		mates[Math.floor(this.rand() * mates.length)].plan = { spot: spot.pair!, pose: kind, until };
+		return { spot: spot.id, pose: kind, until };
+	}
+	/** Người rảnh tự chọn việc cho vui: mỗi thú vui một phần trọng số, không lặp lại món vừa chơi. */
+	private leisure(a: Actor, desk: Spot): Plan {
+		if (this.t - a.idleAt > NAP_AFTER) {
+			const nap = this.rand() < 0.4 ? this.freeSpot("nap", a) ?? this.freeSpot("hammock", a) : null;
+			return nap ? { spot: nap.id, pose: nap.kind === "hammock" ? "hammock" : "nap", until: this.stay(400) } : { spot: desk.id, pose: "sleep", until: this.stay(400) };
 		}
-		const pick = (kind: SpotKind, pose: Pose, s: number) => {
+		const pick = (kind: SpotKind, pose: Pose, s: number) => () => {
 			const spot = this.freeSpot(kind, a);
-			return spot && { spot: spot.id, pose, until: stay(s) };
+			return spot && { spot: spot.id, pose, until: this.stay(s) };
 		};
-		if (r < 0.2) {
-			// Ghép vào người đang đứng chờ tán gẫu, không thì mở chuyện mới khi còn người rảnh khác.
-			const half = this.freeSpot("chat", a, s => !!this.holder(s.pair!, a));
-			if (half) return { spot: half.id, pose: "chat", until: stay(14) };
-			const others = [...this.actors.values()].filter(o => o !== a && o.role === "worker" && o.shown === "idle" && !o.leaving);
-			const spot = others.length ? this.freeSpot("chat", a, s => !this.holder(s.pair!, a)) : null;
-			const mate = others.find(o => o.plan?.pose !== "chat");
-			if (spot && mate) {
-				mate.plan = { spot: spot.pair!, pose: "chat", until: stay(16) };
-				return { spot: spot.id, pose: "chat", until: stay(16) };
+		const fun: [string, number, () => Plan | null][] = [
+			["drink", 3, () => this.thirst(a)], ["chat", 2, () => this.together(a, "chat", 14)], ["chess", 1.6, () => this.together(a, "chess", 45)],
+			["pet", 2, () => this.playWith(a)],
+			["feed", 1.3, pick("feed", "feed", 14)], ["bench", 1.2, pick("bench", "bench", 18)], ["hammock", 1.2, pick("hammock", this.rand() < 0.5 ? "hammock" : "lounge", 32)],
+			["sofa", 1.2, pick("sofa", "sofa", 18)], ["window", 0.8, pick("window", "gaze", 9)], ["desk", 0.8, () => ({ spot: desk.id, pose: "rest", until: this.stay(9) })],
+		];
+		while (fun.length) {
+			let left = this.rand() * fun.reduce((n, f) => n + f[1], 0);
+			const [name, , go] = fun.splice(Math.max(0, fun.findIndex(f => (left -= f[1]) < 0)), 1)[0], plan = name === a.fun ? null : go();
+			if (plan) { a.fun = name; return plan; }
+		}
+		return { spot: desk.id, pose: "rest", until: this.stay(9) };
+	}
+
+	/** Tấm võng lún theo người: ngồi ghé vào thì xoè ngang, xoay chân lên thì ôm dọc thân. */
+	private tickSling(list: Actor[], dt: number) {
+		const s = this.sling, k = 1 - Math.exp(-4 * dt);
+		let on = 0, lie = 0, leg = 0;
+		for (const a of list) {
+			a.sling = a.spot?.kind === "hammock" && a.mode !== "walk" ? s : null;
+			if (!a.sling) continue;
+			on = a.slide * a.slide * (3 - 2 * a.slide); lie = a.mode === "at" && a.pose === "hammock" ? 1 : 0;
+			leg = lie && Math.sin(this.t * 0.21 + taste(a.id, "leg") * 6) > 0.25 ? 1 : 0;
+		}
+		s.along += (lie - s.along) * k; s.leg += (leg - s.leg) * k;
+		s.across = Math.min(on, 1) * (1 - s.along) + (on ? 0 : s.across * (1 - k));
+	}
+
+	private playWith(a: Actor): Plan | null {
+		const free = [...this.pets.values()].filter(p => p.ready && !p.petter);
+		if (!free.length) return null;
+		const p = free[Math.floor(this.rand() * free.length)], games = GAMES[p.kind];
+		p.petter = a.id; p.game = games[Math.floor(this.rand() * games.length)]; p.since = this.t;
+		a.pet = p;
+		return { spot: `pet:${p.id}`, pose: "pet", until: this.t + 40 };
+	}
+	/** Ai đang chơi với con nào, tới chặng nào; người bỏ đi thì con vật được tự do. */
+	private tickPets() {
+		for (const p of this.pets.values()) {
+			if (!p.petter) continue;
+			const a = this.actors.get(p.petter);
+			if (!a || a.pet !== p || a.leaving || a.plan?.spot !== `pet:${p.id}`) {
+				if (p.on) p.fond[p.petter] = (p.fond[p.petter] ?? 0) + 1;
+				if (a?.pet === p) a.pet = null;
+				p.petter = p.game = p.aim = null; p.on = false; p.cue = 0; p.since = this.t;
+			} else if (a.mode === "at" && a.spot?.id.startsWith("pet:")) {
+				if (!p.on) { p.on = true; p.since = this.t; a.plan!.until = this.t + PLAY[p.game!]; }
+				if (p.game === "fetch") { const to = p.aim ?? p; a.spot.yaw = Math.atan2(to.x - a.x, to.z - a.z); }
 			}
 		}
-		if (r < 0.34 && !this.cat.petter && this.cat.pose !== "walk" && this.nav.nearest(this.cat.x, this.cat.z) >= 0) {
-			this.cat.petter = a.id;
-			this.cat.until = this.t + 26;
-			return { spot: "cat", pose: "pet", until: this.t + 22 };
-		}
-		return (r < 0.5 ? pick("coffee", "brew", 7) : r < 0.64 ? pick("water", "fill", 5) : r < 0.76 ? pick("sofa", "sofa", 16) : r < 0.86 ? pick("window", "gaze", 9) : null)
-			?? { spot: desk.id, pose: this.rand() < 0.6 ? "drink" : "rest", until: stay(9) };
 	}
 
+	private to(spot: Spot | null, pose: Pose) { this.wish.spot = spot; this.wish.pose = pose; return this.wish; }
 	/** Trạng thái đang diễn thành chỗ và động tác. */
 	private want(a: Actor): { spot: Spot | null; pose: Pose } {
 		const at = (id: string) => this.layout.spots.get(id) ?? null;
-		if (a.leaving) return { spot: null, pose: "stand" };
-		if (a.role === "intern") {
-			const here = a.spot && (a.spot.kind === "meet" || a.spot.kind === "meetstand") ? a.spot : null;
-			const s = here ?? this.freeSpot("meet", a) ?? this.freeSpot("meetstand", a);
-			if (!s) return { spot: null, pose: "stand" };
-			return { spot: s, pose: s.kind === "meetstand" ? "listen" : Math.floor(this.t / 5 + a.born * 7) % 3 === 0 ? "flip" : "type" };
-		}
+		if (a.leaving) return this.to(null, "stand");
 		const cell = this.seats.of(a.id) ?? 0, desk = at(`desk${cell}`)!;
 		switch (a.shown) {
-			case "wait": return { spot: at(`stand${cell}`), pose: "raise" };
-			case "think": return { spot: desk, pose: "think" };
+			case "wait": return this.to(at(`stand${cell}`), "raise");
+			case "think": return this.to(desk, "think");
 			case "read": {
 				const s = this.t - a.shownAt > 9 ? (a.spot?.kind === "shelf" ? a.spot : this.freeSpot("shelf", a)) : null;
-				return s ? { spot: s, pose: "shelf" } : { spot: desk, pose: "flip" };
+				return s ? this.to(s, "shelf") : this.to(desk, "flip");
 			}
-			case "write": return { spot: desk, pose: "type" };
-			case "command": return { spot: desk, pose: "watch" };
-			case "web": return { spot: desk, pose: "globe" };
-			case "delegate": return { spot: desk, pose: "phone" };
-			case "error": return { spot: desk, pose: "panic" };
-			case "done": return { spot: desk, pose: "stretch" };
-			case "unknown": return { spot: desk, pose: "puzzled" };
+			case "write": return this.to(desk, "type");
+			case "command": return this.to(desk, "watch");
+			case "web": return this.to(desk, "globe");
+			case "delegate": return this.to(desk, "phone");
+			case "error": return this.to(desk, "panic");
+			case "done": return this.to(desk, "stretch");
+			case "unknown": return this.to(desk, "puzzled");
 		}
 		if (!a.plan || this.t > a.plan.until) {
-			if (a.plan?.pose === "pet" && this.cat.petter === a.id) this.cat.petter = null;
-			// Pha xong thì đứng nhấp một lúc rồi mới đi chỗ khác.
-			if (a.plan && (a.plan.pose === "brew" || a.plan.pose === "fill")) a.plan = { spot: desk.id, pose: "drink", until: this.t + 16 + this.rand() * 10 };
+			a.pet = null;
+			if (a.plan?.pose === "drink") a.drink = null;
+			// Lấy đồ uống xong thì mang về bàn ngồi nhấp.
+			if (a.plan && (a.plan.pose === "brew" || a.plan.pose === "fill")) a.plan = { spot: desk.id, pose: "drink", until: this.t + 22 + this.rand() * 16 };
 			else a.plan = this.leisure(a, desk);
 		}
-		if (a.plan.spot === "cat") return { spot: this.besideCat(a), pose: "pet" };
-		return { spot: at(a.plan.spot) ?? desk, pose: at(a.plan.spot) ? a.plan.pose : "rest" };
+		if (a.pet) {
+			const p = a.pet, thrown = this.t - p.cue;
+			if (!p.on && !p.ready) a.plan.until = 0; // con vật bỏ đi trước khi mình tới
+			return this.to(this.beside(a, p), p.game === "feed" ? "serve" : p.game !== "fetch" ? "pet" : !p.cue || thrown > 1.1 ? "coax" : thrown < 0 ? "aim" : "throw");
+		}
+		const spot = at(a.plan.spot);
+		// Bạn chơi bị gọi đi làm: ngồi nán lại một chút rồi cũng thôi.
+		if (spot?.pair && !this.holder(spot.pair, a)) a.plan.until = Math.min(a.plan.until, this.t + 8);
+		return spot ? this.to(spot, a.plan.pose) : this.to(desk, "rest");
 	}
 
-	private besideCat(a: Actor): Spot {
-		if (a.spot?.id === "cat") return a.spot;
-		const c = this.cat;
-		let best: P = { x: c.x + 0.75, z: c.z }, bd = Infinity;
-		for (let i = 0; i < 12; i++) {
-			const g = (i / 12) * Math.PI * 2, p = { x: c.x + Math.cos(g) * 0.8, z: c.z + Math.sin(g) * 0.8 };
+	private beside(a: Actor, c: Pet): Spot {
+		const at: P = c.kind === "dog" && c.game === "feed" ? DOG_BOWL : c, name = `pet:${c.id}`;
+		const far = c.game === "fetch" ? 1.5 : at === c ? APART[c.kind] * (a.role === "intern" ? 0.85 : 1) : 0.89;
+		if (a.spot?.id.startsWith(name) && (c.on || Math.abs(Math.hypot(at.x - a.spot.x, at.z - a.spot.z) - far) < 0.25)) return a.spot;
+		let best: P | null = null, bd = Infinity;
+		for (let i = 0; i < 16; i++) {
+			const g = (i / 16) * Math.PI * 2, p = { x: at.x + Math.cos(g) * far, z: at.z + Math.sin(g) * far };
 			const d = Math.hypot(p.x - a.x, p.z - a.z);
 			if (this.nav.ok(p.x, p.z) && d < bd) { bd = d; best = p; }
 		}
-		return { id: "cat", kind: "stand", ...best, yaw: Math.atan2(c.x - best.x, c.z - best.z) };
+		if (!best) { a.plan!.until = 0; best = a; }
+		return { id: `${name}:${best.x.toFixed(2)},${best.z.toFixed(2)}`, kind: "stand", x: best.x, z: best.z, yaw: Math.atan2(at.x - best.x, at.z - best.z) };
 	}
 
 	private route(a: Actor, to: P, straight = true) {
-		const crowd = [...this.actors.values()].filter(o => o !== a && o.mode !== "walk" && o.y < 0.1);
+		const crowd: P[] = [];
+		for (const o of this.actors.values()) if (o !== a && o.mode !== "walk" && o.y < 0.1) crowd.push(o);
+		for (const p of this.pets.values()) if (p.ready && p !== a.pet) crowd.push(p);
 		a.path = this.nav.path(a, to, crowd, straight) ?? [];
 		a.best = Infinity; a.stuck = 0;
 	}
@@ -226,7 +360,7 @@ export class Sim {
 	private go(a: Actor, spot: Spot | null) {
 		a.spot = spot;
 		a.mode = "walk";
-		this.route(a, spot ? spot.from ?? spot : a.role === "intern" && !a.leaving ? { x: 9.8, z: 7.9 } : { x: -1.3, z: DOOR.z });
+		this.route(a, spot ? spot.from ?? spot : { x: -1.3, z: DOOR.z });
 	}
 
 	private walk(a: Actor, dt: number) {
@@ -238,7 +372,7 @@ export class Sim {
 			return;
 		}
 		let vx = dx / d, vz = dz / d;
-		const speed = SPEED * (a.role === "intern" ? 1.1 : 1) * Math.min(1, a.path.length > 1 ? 1 : 0.35 + d);
+		const speed = SPEED * (a.role === "intern" ? 0.85 : 1) * Math.min(1, a.path.length > 1 ? 1 : 0.35 + d);
 		a.ghost -= dt;
 		if (a.ghost <= 0) for (const o of this.actors.values()) {
 			if (o === a || o.y > 0.1 || o.mode === "sitting" || o.gone) continue;
@@ -257,7 +391,7 @@ export class Sim {
 		}
 		if (a.ghost <= 0) {
 			// Sát người khác thì lách sang phải, không lách được thì nhường.
-			const tight = (x: number, z: number) => [...this.actors.values()].some(o => {
+			const tight = (x: number, z: number) => this.list.some(o => {
 				if (o === a || o.y > 0.1 || o.gone) return false;
 				const was = Math.hypot(o.x - a.x, o.z - a.z), now = Math.hypot(o.x - x, o.z - z);
 				return now < (Math.min(a.x, o.x) < 0.6 ? 0.46 : 0.62) && now < was; // cửa ra vào hẹp nên đứng sát hơn được
@@ -285,7 +419,9 @@ export class Sim {
 
 	tick(dt: number) {
 		this.t += dt;
-		const list = [...this.actors.values()];
+		const list = this.list;
+		list.length = 0;
+		for (const a of this.actors.values()) list.push(a);
 		for (const a of list) {
 			const held = this.t - a.shownAt;
 			if (a.next !== a.shown) {
@@ -293,18 +429,20 @@ export class Sim {
 				const min = a.shown === "done" ? FINISH : urgent ? (a.greet > 0 ? 0 : 0.4) : HOLD;
 				if (held >= min && (a.greet <= 0 || urgent)) {
 					const finished = a.next === "idle" && a.shown !== "idle" && a.shown !== "done" && a.shown !== "unknown" && a.role === "worker";
-					const to = finished ? "done" : a.next;
+					// Thực tập sinh xong việc: vui tại bàn rồi mới về.
+					const cheer = a.next === "leave" && a.role === "intern" && !a.leaving && a.shown !== "done";
+					const to = finished || cheer ? "done" : a.next;
+					if (to === "leave") a.leaving = true;
 					if (to === "wait" || to === "error" || to === "done") this.events.push({ kind: to, id: a.id });
-					if (this.cat.petter === a.id) this.cat.petter = null;
-					a.shown = to; a.shownAt = this.t; a.plan = null; a.greet = 0;
+					a.shown = to; a.shownAt = this.t; a.plan = a.pet = null; a.greet = 0;
 				}
 			}
 			this.act(a, dt);
+			if (this.t > a.watchAt) this.notice(a);
 		}
 		this.apart(list);
 		for (const a of list) if (a.gone) {
 			this.actors.delete(a.id);
-			if (this.cat.petter === a.id) this.cat.petter = null;
 			if (this.seats.of(a.id) !== undefined) {
 				this.seats.leave(a.id);
 				this.version++;
@@ -316,13 +454,33 @@ export class Sim {
 			const edge = makeLayout(used + 1).depth - 0.6;
 			if (list.every(a => a.gone || a.z < edge) && this.cat.z < edge) { this.seats.shrink(); this.relayout(); for (const a of this.actors.values()) if (a.mode === "walk") this.go(a, a.spot); this.cat.path = []; }
 		}
+		this.tickSling(list, dt);
+		this.tickPets();
 		this.tickCat(dt);
+	}
+
+	/** Ngước nhìn: bạn đang nói chuyện thì nhìn suốt, còn lại thỉnh thoảng nhìn theo người đi ngang trước mặt. */
+	private notice(a: Actor) {
+		a.watchAt = this.t + 0.8 + this.rand() * 1.8;
+		const mate = a.mode === "at" && a.spot?.pair ? this.holder(a.spot.pair, a) : undefined;
+		if (mate ?? a.pet) { a.watch = mate ?? a.pet; return; }
+		const had = a.watch;
+		a.watch = null;
+		if (had && this.rand() < 0.6) return;
+		let near = 3.6;
+		const see = (o: P) => {
+			const dx = o.x - a.x, dz = o.z - a.z, d = Math.hypot(dx, dz);
+			if (d < near && d > 0.3 && (dx * Math.sin(a.yaw) + dz * Math.cos(a.yaw)) / d > -0.35) { near = d; a.watch = o; }
+		};
+		for (const o of this.list) if (o !== a && (o.mode === "walk" || o.greet > 0 || o.pose === "raise")) see(o);
+		for (const o of this.visitors) see(o);
+		if (!a.watch && this.rand() < 0.25 && this.cat.pose === "walk") see(this.cat);
 	}
 
 	private act(a: Actor, dt: number) {
 		if (a.mode === "rising") {
 			a.slide = Math.max(0, a.slide - dt / 0.55);
-			this.seatPos(a);
+			this.seatPos(a, dt);
 			if (a.slide === 0) { a.y = 0; a.mode = "at"; a.spot = null; }
 			return;
 		}
@@ -334,7 +492,9 @@ export class Sim {
 			return;
 		}
 		const want = this.want(a);
-		if (a.leaving && a.spot?.kind === "desk" && a.mode === "at") {
+		// Cất ly: về tới bàn làm việc khác, hay đi đâu không uống nữa.
+		if (a.drink && (a.leaving || (a.mode === "at" && a.spot?.id === want.spot?.id && !SIPS.has(want.pose)))) a.drink = null;
+		if (a.leaving && a.role === "worker" && a.spot?.kind === "desk" && a.mode === "at") {
 			// Dọn đồ một chút rồi mới đứng lên.
 			a.pose = "pack";
 			if (this.t - a.shownAt < 1.8 || a.shown !== "leave") return;
@@ -342,13 +502,16 @@ export class Sim {
 		}
 		const same = a.spot && want.spot && a.spot.id === want.spot.id;
 		if (a.mode === "at" && !same) {
+			// Đang nằm dọc võng thì xoay chân xuống ngồi ghé mép đã, rồi mới đứng dậy.
+			if (a.sling && a.spot?.kind === "hammock" && this.sling.along > 0.06) { a.pose = "lounge"; a.yaw = turn(a.yaw, 0, 1 - Math.exp(-4 * dt)); return; }
 			if (a.spot?.seat !== undefined) { a.mode = "rising"; a.slide = 1; a.edge = a.spot.from ?? a.spot; a.pose = "stand"; return; }
 			this.go(a, want.spot);
 		} else if (a.mode === "walk" && !same && (a.spot || want.spot)) this.go(a, want.spot);
 		if (a.mode === "sitting") {
-			a.slide = Math.min(1, a.slide + dt / 0.6);
-			this.seatPos(a);
-			a.pose = "rest";
+			const sling = a.spot?.kind === "hammock";
+			a.slide = Math.min(1, a.slide + dt / (sling ? 1 : 0.6));
+			this.seatPos(a, dt);
+			a.pose = sling ? "lounge" : "rest";
 			if (a.slide === 1) a.mode = "at";
 			return;
 		}
@@ -366,18 +529,20 @@ export class Sim {
 			return;
 		}
 		if (a.spot) {
-			a.yaw = turn(a.yaw, a.spot.yaw, 1 - Math.exp(-7 * dt));
-			if (want.pose !== a.pose && want.pose === "brew") this.events.push({ kind: "brew", id: a.id });
-			if (want.pose !== a.pose && want.pose === "pet") this.events.push({ kind: "purr", id: a.id });
+			const lounge = want.pose === "lounge";
+			a.yaw = turn(a.yaw, lounge ? 0 : a.spot.yaw, 1 - Math.exp(-(a.sling ? 3.5 : 7) * dt));
+			if (want.pose !== a.pose && a.spot.kind === "coffee") this.events.push({ kind: "brew", id: a.id });
+			if (want.pose !== a.pose && want.pose === "pet" && a.pet?.kind === "cat") this.events.push({ kind: "purr", id: a.id });
 			a.pose = want.pose;
 		}
 	}
 
-	private seatPos(a: Actor) {
+	private seatPos(a: Actor, dt: number) {
 		const s = a.spot!, f = a.edge, k = a.slide * a.slide * (3 - 2 * a.slide);
 		a.x = f.x + (s.x - f.x) * k; a.z = f.z + (s.z - f.z) * k;
 		a.y = (s.seat ?? 0) * k;
-		a.yaw = turn(a.yaw, s.yaw, 0.16);
+		// Lên hay xuống võng thì ngồi ghé ngang mép võng trước, nằm rồi mới xoay dọc.
+		a.yaw = turn(a.yaw, s.kind === "hammock" ? 0 : s.kind === "desk" ? CHAIR_SIDE * (1 - k) : s.yaw, 1 - Math.exp(-6 * dt));
 	}
 
 	/** Không ai chồng lên ai: đẩy nhẹ người đang đi ra khi quá sát. */
@@ -394,37 +559,71 @@ export class Sim {
 		}
 	}
 
+	private heed = 0; private peek = 0;
+	private send(goal: Cat["goal"], to: P) { this.cat.goal = goal; this.cat.path = this.nav.path(this.cat, to) ?? []; }
+	/** Chỗ trống quanh `o` cho mèo ngồi, không chắn chỗ người ta cần đứng. */
+	private nook(o: P, near: number, far: number): P | null {
+		for (let i = 0; i < 20; i++) {
+			const g = this.rand() * Math.PI * 2, d = near + this.rand() * (far - near), x = o.x + Math.cos(g) * d, z = o.z + Math.sin(g) * d;
+			if (x < 0.8 || !this.nav.ok(x, z)) continue;
+			let clear = true;
+			for (const s of this.layout.spots.values()) if (Math.hypot((s.from ?? s).x - x, (s.from ?? s).z - z) < 0.8) { clear = false; break; }
+			if (clear) return { x, z };
+		}
+		return null;
+	}
 	private tickCat(dt: number) {
-		const c = this.cat, empty = this.actors.size === 0;
+		const c = this.cat, empty = this.actors.size === 0, near = Math.hypot(c.x - CAT_BED.x, c.z - CAT_BED.z);
+		const face = (g: number, k: number) => { c.yaw = turn(c.yaw, g, 1 - Math.exp(-k * dt)); };
+		if (c.called > this.heed) { // sếp gọi: đang ngủ thì vươn vai, rồi chạy ra giữa phòng ngồi nhìn lên
+			this.heed = c.called; c.path = []; c.goal = "boss";
+			c.until = this.t + (c.pose === "sleep" ? 1.3 : 0.35); c.pose = c.pose === "sleep" ? "stretch" : "sit";
+		}
+		c.ready = !c.path.length && c.goal !== "boss" && c.pose !== "stretch";
+		if (c.petter && c.goal !== "boss") {
+			const a = this.actors.get(c.petter)!, dx = a.x - c.x, dz = a.z - c.z;
+			c.look = a; c.goal = ""; c.ready = true;
+			if (c.on) { c.pose = c.game === "pet" ? "purr" : this.t - c.since > 1.6 ? "eat" : "sit"; face(Math.atan2(dx, dz), 5); c.until = this.t + 4 + this.rand() * 6; }
+			else if (c.pose !== "sleep" && Math.hypot(dx, dz) < 2.4) { c.pose = "sit"; face(Math.atan2(dx, dz), 4); }
+			return;
+		}
 		if (c.path.length) {
 			const n = c.path[0], dx = n.x - c.x, dz = n.z - c.z, d = Math.hypot(dx, dz);
-			if (d < 0.08) { c.path.shift(); if (!c.path.length) c.pose = Math.hypot(c.x - CAT_BED.x, c.z - CAT_BED.z) < 1.2 ? "sleep" : "sit"; return; }
-			const near = [...this.actors.values()].some(a => a.y < 0.1 && Math.hypot(a.x - c.x, a.z - c.z) < 0.5 && (a.x - c.x) * dx + (a.z - c.z) * dz > 0);
-			if (near && this.rand() > dt * 0.8) { c.pose = "sit"; return; }
+			if (d < 0.08) {
+				c.path.shift();
+				if (!c.path.length) { c.pose = near < 1.2 ? "sleep" : "sit"; c.until = this.t + (c.goal === "boss" ? 9 : 14 + this.rand() * 26); }
+				return;
+			}
+			const blocked = this.list.some(a => a.y < 0.1 && Math.hypot(a.x - c.x, a.z - c.z) < 0.5 && (a.x - c.x) * dx + (a.z - c.z) * dz > 0);
+			if (blocked && this.rand() > dt * 0.8) { c.pose = "sit"; return; }
 			c.pose = "walk";
-			const s = Math.min(d, 1.1 * dt);
+			const s = Math.min(d, (c.goal === "boss" ? 2.2 : c.goal === "friend" ? 1.5 : 1.1) * dt);
 			c.x += (dx / d) * s; c.z += (dz / d) * s;
-			c.yaw = turn(c.yaw, Math.atan2(dx, dz), 1 - Math.exp(-8 * dt));
+			face(Math.atan2(dx, dz), 8);
 			return;
 		}
-		if (c.petter && this.actors.get(c.petter)?.plan?.pose !== "pet") c.petter = null;
-		if (this.t < c.until || c.petter) return;
-		const home = Math.hypot(c.x - CAT_BED.x, c.z - CAT_BED.z) < 1.2;
-		if (empty && home) { c.pose = "sleep"; c.until = this.t + 20; return; }
+		if (c.goal === "boss" && c.pose === "sit") face(CAMERA, 5);
+		if (this.t > this.peek) {
+			// Ngó theo người đi ngang gần nhất.
+			this.peek = this.t + 0.7 + this.rand() * 1.6; c.look = null;
+			let far = 3;
+			for (const a of this.list) { const d = Math.hypot(a.x - c.x, a.z - c.z); if (d < far && a.mode === "walk") { far = d; c.look = a; } }
+		}
+		if (this.t < c.until) return;
+		if (c.goal === "boss" && Math.hypot(c.x - MIDDLE.x, c.z - MIDDLE.z) > 1.5) { this.send("boss", this.nook(MIDDLE, 0, 1) ?? MIDDLE); if (c.path.length) return; }
+		c.goal = "";
+		if (empty && near < 1.2) { c.pose = "sleep"; c.until = this.t + 20; return; }
+		// Ngủ dậy thì vươn vai đã; ngồi lâu thì liếm lông.
+		if (c.pose === "sleep") { c.pose = "stretch"; c.until = this.t + 1.9; return; }
 		if (!empty && c.pose === "sit" && this.rand() < 0.45) { c.pose = "groom"; c.until = this.t + 5 + this.rand() * 6; return; }
+		if (c.pose !== "groom") c.pose = "sit";
 		c.until = this.t + 14 + this.rand() * 26;
-		if (empty || this.rand() < 0.25) {
-			c.path = this.nav.path(c, CAT_BED) ?? [];
-			return;
-		}
-		for (let i = 0; i < 20; i++) {
-			const x = 1 + this.rand() * 20, z = 6.6 + this.rand() * (this.layout.depth - 7.4);
-			if (!this.nav.ok(x, z)) continue;
-			// Không nằm chắn chỗ người ta cần đứng.
-			if ([...this.layout.spots.values()].some(s => Math.hypot((s.from ?? s).x - x, (s.from ?? s).z - z) < 0.8)) continue;
-			c.path = this.nav.path(c, { x, z }) ?? [];
-			return;
-		}
+		if (empty || this.rand() < 0.25) { this.send("", CAT_BED); return; }
+		// Quấn người hay chơi với mình: tới ngồi cạnh bàn người ấy.
+		let pal: Actor | null = null, most = 0;
+		for (const a of this.list) if (a.mode === "at" && !a.leaving && (c.fond[a.id] ?? 0) > most) { most = c.fond[a.id]; pal = a; }
+		const by = pal && this.rand() < 0.5 ? this.nook(pal, 0.9, 1.6) : null, at = by ?? this.nook({ x: 11.5, z: this.layout.depth / 2 + 3 }, 0, 9);
+		if (at) this.send(by ? "friend" : "", at);
 	}
 
 	/** Có gì đang chuyển động đáng vẽ mượt không. */

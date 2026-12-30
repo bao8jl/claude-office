@@ -72,6 +72,14 @@ pub fn covered(window: Hwnd) -> bool {
     }
 }
 
+/// Đã bao lâu không ai chạm bàn phím hay chuột (mili giây).
+pub fn untouched() -> u32 {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe { if GetLastInputInfo(&mut i) == 0 { 0 } else { GetTickCount().wrapping_sub(i.dwTime) } }
+}
+
 pub fn in_front(window: Hwnd) -> bool {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == window }
 }

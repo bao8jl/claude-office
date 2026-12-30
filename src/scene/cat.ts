@@ -5,9 +5,9 @@ import { CAT_BED } from "../sim/layout.ts";
 import type { Cat } from "../sim/sim.ts";
 import { PAINT, Parts } from "./geo.ts";
 import { FLESH_SHADOW, lump } from "./person.ts";
-import { Spring, Swivel } from "./spring.ts";
+import { Spring, Swivel, wrap } from "./spring.ts";
 
-const { sin, cos, max, min, PI, exp, hypot } = Math;
+const { abs, sin, cos, max, min, PI, exp, hypot } = Math;
 const FUR = "#ee9a4d", STRIPE = "#c96a2b", MILK = "#fff1dd", PINK = "#ee9a94", INK = "#33242b";
 const LEG = 0.17, TAIL_SEG = 0.1, CYCLE = 0.5;
 /** Nhảy vào ổ: nhún lấy đà rồi mới bay, tính bằng giây. */
@@ -82,6 +82,19 @@ const SETS: Record<Pose, (T: Nums, t: number) => void> = {
 		const n = Math.floor(t / 2.7), k = sin(n * 12.9898) * 43758.5453, u = k - Math.floor(k);
 		T[HEAD * 7 + 4] = u < 0.35 ? 0 : (u - 0.65) * 2.2; T[HEAD * 7 + 5] = u > 0.8 ? 0.22 : 0; T[HEAD * 7 + 3] = u < 0.35 ? -0.12 : 0.04;
 	},
+	purr(T, t) { seated(T); put(T, HEAD, 0, 0.425, 0.085, -0.16, 0.18 * sin(t * 1.3), 0.26 * sin(t * 0.9)); T[SHUT] = 1; },
+	eat(T, t) {
+		put(T, RUMP, 0, 0.215, -0.165); put(T, BELLY, 0, 0.205, -0.02, 0.1); put(T, CHEST, 0, 0.185, 0.115, 0.3); put(T, HEAD, 0, 0.165, 0.25, 0.75 + 0.06 * sin(t * 9), 0, 0.1 * sin(t * 1.7));
+		for (let i = 0; i < 4; i++) put(T, LEGS + i, (i % 2 ? -1 : 1) * 0.07, LEG, i < 2 ? 0.13 : -0.19);
+		tail(T, 0.05, 0.02, 0.35, 0.2);
+	},
+	// Vươn vai: ngực hạ sát sàn, hai chân trước duỗi dài, mông chổng lên.
+	stretch(T) {
+		put(T, RUMP, 0, 0.245, -0.17, 0.25); put(T, BELLY, 0, 0.2, -0.03, 0.4); put(T, CHEST, 0, 0.135, 0.1, 0.3); put(T, HEAD, 0, 0.2, 0.25, -0.15);
+		for (let i = 0; i < 2; i++) { const s = i ? -1 : 1; put(T, LEGS + i, s * 0.07, 0.05, 0.17, -PI / 2 + 0.1); put(T, LEGS + 2 + i, s * 0.07, LEG, -0.19); }
+		tail(T, -1.1, -0.2, 0, 0);
+		T[SHUT] = 1;
+	},
 	groom(T) {
 		seated(T);
 		put(T, LEGS + 1, -0.05, 0.27, 0.1, -1.95, 0.12); put(T, HEAD, -0.02, 0.415, 0.09, 0.32, -0.12, 0.22);
@@ -94,7 +107,7 @@ const SETS: Record<Pose, (T: Nums, t: number) => void> = {
 		T[SHUT] = 1;
 	},
 };
-const NAMES: Pose[] = ["walk", "sit", "groom", "sleep"];
+const NAMES: Pose[] = ["walk", "sit", "groom", "sleep", "purr", "eat", "stretch"];
 const E = new THREE.Euler(0, 0, 0, "YXZ"), V = new THREE.Vector3(), Q = new THREE.Quaternion();
 let shape: THREE.BufferGeometry | undefined;
 
@@ -107,16 +120,16 @@ export function makeCat(): CatView {
 	mesh.frustumCulled = false;
 	mesh.castShadow = mesh.receiveShadow = true;
 	mesh.customDepthMaterial = FLESH_SHADOW;
-	const T = new Float32Array(COUNT), mid = new Float32Array(COUNT), cur = new Float32Array(COUNT), O = new Float32Array(COUNT), weight = [0, 0, 0, 0];
+	const T = new Float32Array(COUNT), mid = new Float32Array(COUNT), cur = new Float32Array(COUNT), O = new Float32Array(COUNT), weight = NAMES.map(() => 0);
 	let leap = 0;
-	const px = new Spring(), pz = new Spring(), turn = new Swivel(), squash = new Spring(), drag = Array.from({ length: 4 }, () => new Swivel());
+	const px = new Spring(), pz = new Spring(), turn = new Swivel(), squash = new Spring(), head = new Spring(), nod = new Spring(), drag = Array.from({ length: 4 }, () => new Swivel());
 	let fresh = true, gait = 0, blinkAt = 2, inBed = false, hop = -1, fx = 0, fz = 0;
 
 	return {
 		root,
 		update(c, t, dt) {
 			fresh ||= hypot(c.x - px.x, c.z - pz.x) > 1.5;
-			const near = hypot(c.x - CAT_BED.x, c.z - CAT_BED.z), bed = c.pose === "sleep" && near < 1.3 && (!c.petter || near < 0.4), ox = px.x, oz = pz.x;
+			const near = hypot(c.x - CAT_BED.x, c.z - CAT_BED.z), bed = c.pose === "sleep" && near < 1.3 && (!c.on || near < 0.4), ox = px.x, oz = pz.x;
 			if (fresh) { px.set(c.x); pz.set(c.z); turn.set(c.yaw); squash.set(0); inBed = bed; hop = -1; }
 			else { px.to(c.x, 12, 1, dt); pz.to(c.z, 12, 1, dt); }
 			if (hop < 0 && bed !== inBed) { hop = 0; fx = root.position.x; fz = root.position.z; inBed = bed; }
@@ -139,7 +152,7 @@ export function makeCat(): CatView {
 			const flat = min(0.3, max(-0.15, squash.to(0, 20, 0.35, dt) + dip * 0.16));
 			root.scale.set(1 + flat * 0.45, 1 - flat, 1 + flat * 0.45);
 			root.rotation.y = turn.x;
-			const show = hop >= 0 ? "walk" : c.petter && c.pose === "sleep" ? "sit" : c.pose;
+			const show = hop >= 0 ? "walk" : c.on && c.pose === "sleep" ? "sit" : c.pose;
 			T.fill(0);
 			SETS[show](T, t);
 			const f = fresh ? 1 : 1 - exp(-11 * dt), g = fresh ? 1 : 1 - exp(-6 * dt);
@@ -147,7 +160,7 @@ export function makeCat(): CatView {
 			for (let i = 0; i < 4; i++) weight[i] += ((NAMES[i] === show ? 1 : 0) - weight[i]) * g;
 			O.set(cur);
 			leap += (air - leap) * (1 - exp(-20 * dt));
-			const [walk, sit, groom, sleep] = weight, calm = sit + groom;
+			const [walk, sit, groom, sleep, purr] = weight, calm = sit + groom + purr;
 			for (let i = 0; i < 4; i++) {
 				// Chân chéo nhau cùng bước; nửa chu kỳ chạm đất lùi đúng quãng đường đi.
 				const p = (gait + (i === 0 || i === 3 ? 0 : 0.5)) % 1, k = (LEGS + i) * 7, A = CYCLE / 4;
@@ -162,6 +175,11 @@ export function makeCat(): CatView {
 			O[RUMP * 7 + 1] += 0.007 * s; O[CHEST * 7 + 1] -= 0.007 * s; O[HEAD * 7 + 1] -= 0.006 * s; O[RUMP * 7 + 4] += 0.1 * sway; O[CHEST * 7 + 4] -= 0.1 * sway;
 			O[BELLY * 7 + 6] += sleep * 0.045 * breath + calm * 0.015 * sin(t * 2.4); O[RUMP * 7 + 6] += sleep * 0.025 * breath; O[CHEST * 7 + 6] += sleep * 0.02 * breath; O[HEAD * 7 + 1] += sleep * 0.004 * breath;
 			O[TAIL_Y] += calm * 0.3 * sin(t * 1.3) + walk * 0.18 * sin(t * 4); O[TAIL_YC] += calm * 0.16 * sin(t * 1.3 - 1) + walk * 0.1 * sin(t * 4 - 1); O[TAIL_PC] -= calm * 0.06 * (1 + sin(t * 1.3 - 1.6));
+			// Đầu quay theo người đi ngang; sếp gọi hay có người tới gần thì ngước lên.
+			const see = c.look && !O[SHUT] ? wrap(Math.atan2(c.look.x - px.x, c.look.z - pz.x) - turn.x) : 0, awake = sit + walk * 0.6, sees = c.look !== null && abs(see) < 2;
+			head.to(sees ? min(1, max(-1, see)) : 0, 9, 0.7, dt); nod.to(c.goal === "boss" && c.pose === "sit" ? -0.4 : sees ? -0.22 : 0, 8, 0.8, dt);
+			if (sees || c.goal === "boss") O[HEAD * 7 + 4] *= 1 - 0.8 * sit;
+			O[HEAD * 7 + 4] += head.x * awake; O[HEAD * 7 + 3] += nod.x * awake; O[CHEST * 7 + 4] += head.x * 0.15 * sit;
 			const lick = sin(t * 7.5) * groom;
 			O[HEAD * 7 + 3] += 0.13 * lick; O[HEAD * 7 + 1] += 0.012 * lick; O[(LEGS + 1) * 7 + 3] += 0.08 * lick;
 

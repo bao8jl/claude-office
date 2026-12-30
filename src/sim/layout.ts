@@ -1,11 +1,46 @@
 // Mặt bằng văn phòng: tường, đồ đạc chắn lối, chỗ đứng chỗ ngồi. Không dính gì tới đồ họa.
 export const W = 23, COLS = 5, CELL_W = 3.75, ROW_D = 4.3, DESK_X = 3.2, DESK_Z = 9.2;
-export const MEET = { w: 9, d: 6.4, doorX: 6.5, doorW: 2.2 };
+/** Sân trong, thông thẳng với văn phòng: hồ cá, võng, bàn cờ, ghế băng. */
+export const YARD = { w: 9, d: 6.4 };
+export const POND = { x: 2.6, z: 2.7, w: 3.4, d: 2.4 };
+/** Tấm võng đang chịu người kiểu nào, mỗi số 0..1: `along` nằm dọc, `across` ngả ngang, `leg` nằm dọc mà thòng một chân ra ngoài. Đều 0 là võng trống. */
+export interface Sling { along: number; across: number; leg: number }
+/**
+ * Võng mắc hai móc theo trục x, đáy ở `low`. Người nằm dọc: đầu phía -x; ngả ngang: lưng phía -z, chân thả phía +z.
+ * Vải và thân người cùng lấy `surface`, và cùng đưa quanh trục x ở độ cao `top` một góc `sway(t, tải)`.
+ */
+export const HAMMOCK = {
+	x: 6.9, z: 0.95, w: 3.3, top: 1.6, low: 0.46, half: 1.22,
+	sway: (t: number, s: Sling) => Math.sin(t * 1.25) * 0.16 * (0.35 + 0.65 * Math.min(1, s.along + s.across)),
+	/** Mặt vải: u dọc võng, v ngang võng, đều từ -1 tới 1. Ghi x, y, z tính từ tâm hai móc, lúc chưa đưa. */
+	surface(u: number, v: number, s: Sling, out: number[]) {
+		const load = Math.min(1, s.along + s.across), x = u * this.half, hook = this.w / 2 - 0.07, sag = this.top - this.low - 0.09 * (1 - load), b = Math.abs(v), end = 1 - 0.55 * u * u;
+		// Trống: xẹp lại, hai mép cụp nhẹ. Dọc: ôm lên hai bên thân. Ngang: xoè rộng, lưng tựa cao, mép trước ngang khoeo chân.
+		const back = v < 0, loose = 1 - load;
+		const z = (loose * 0.27 * v + s.along * 0.42 * v + s.across * (back ? -0.5 * b : 0.32 * v)) * (1 - 0.3 * u * u);
+		// Chân thòng ra thì đè mép trước xuống ở quãng đùi.
+		const dent = v > 0 ? s.leg * Math.exp(-(((u - 0.12) / 0.3) ** 2)) : 0;
+		out[0] = x; out[1] = -sag * (1 - (x / hook) ** 2) + (loose * 0.1 * v * v + s.along * 0.24 * v * v * (1 - 1.35 * dent) + s.across * (back ? 0.58 * b ** 1.9 : 0.01 * v)) * end; out[2] = z;
+	},
+};
+export const CHESS = { x: 6.7, z: 4.5 };
 export const DOOR = { z: 7.8, w: 2 };
 export const CAT_BED = { x: 22.2, z: 7.5 };
+/** Ổ chó: nệm chữ nhật dài theo x, mặt nằm cao `top`. */
+export const DOG_BED = { x: 20.6, z: 7.4, w: 0.95, d: 0.72, top: 0.07 };
+/** Ô cửa khoét thật trên tường, nhìn xuyên ra phố. `from`, `to` theo trục x với tường bắc (z = 0), theo trục z với tường tây (x = 0); `round` là ô tròn. */
+export interface Pane { wall: "north" | "west"; from: number; to: number; y0: number; y1: number; round?: boolean }
+export const WINDOWS: Pane[] = [
+	{ wall: "north", from: 1.5, to: 3.7, y0: 1.2, y1: 3.4, round: true }, // cửa tròn ở sân trong
+	{ wall: "north", from: 6.75, to: 8.45, y0: 1.35, y1: 3.45 },
+	{ wall: "north", from: 11.45, to: 13.85, y0: 1.5, y1: 3.4 },
+	{ wall: "west", from: 1.95, to: 4.85, y0: 1.35, y1: 3.45 },
+];
+/** Từ dãy bàn thứ hai (`row` = 1) trở đi, mỗi dãy có thêm một ô cửa tây. */
+export const rowWindow = (row: number): Pane => ({ wall: "west", from: 10.05 + row * ROW_D, to: 12.85 + row * ROW_D, y0: 1.35, y1: 3.45 });
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
-export type SpotKind = "desk" | "stand" | "shelf" | "water" | "coffee" | "sofa" | "chat" | "window" | "meet" | "meetstand" | "nap";
+export type SpotKind = "desk" | "stand" | "shelf" | "water" | "coffee" | "sofa" | "chat" | "window" | "nap" | "tea" | "fridge" | "feed" | "bench" | "chess" | "hammock";
 export interface Spot {
 	id: string; kind: SpotKind; x: number; z: number; yaw: number;
 	/** Chỗ ngồi: đi tới điểm này trước rồi mới ngồi vào. */
@@ -25,46 +60,45 @@ export function makeLayout(rows: number): Layout {
 	const spots = new Map<string, Spot>();
 	const add = (s: Spot) => spots.set(s.id, s);
 	const blocks: Rect[] = [
-		// Vách kính phòng họp, chừa cửa.
-		{ x0: 0, x1: MEET.doorX - MEET.doorW / 2, z0: MEET.d - 0.08, z1: MEET.d + 0.08 },
-		{ x0: MEET.doorX + MEET.doorW / 2, x1: MEET.w, z0: MEET.d - 0.08, z1: MEET.d + 0.08 },
-		{ x0: MEET.w - 0.08, x1: MEET.w + 0.08, z0: 0, z1: MEET.d },
-		box(3.9, 3.1, 3.2, 1.7), // bàn họp
+		box(POND.x, POND.z, POND.w, POND.d),
+		box(POND.x, 0.45, 2.2, 0.55), // ghế băng
+		box(HAMMOCK.x, HAMMOCK.z, HAMMOCK.w, 0.7),
+		box(CHESS.x, CHESS.z, 0.85, 0.85),
+		box(CHESS.x - 0.85, CHESS.z, 0.5, 0.5), box(CHESS.x + 0.85, CHESS.z, 0.5, 0.5), // ghế đôn
+		box(0.55, 5.85, 0.9, 0.9), // chậu trúc
+		box(0.5, 0.5, 0.9, 0.9), // chậu chuối cảnh góc tường
+		{ x0: 8.85, x1: 9.15, z0: 0, z1: 2.6 }, // bồn cây thấp ngăn với bếp
 		{ x0: 9.6, x1: 15.6, z0: 0, z1: 1.9 }, // tủ lạnh, quầy bếp
 		box(16.5, 0.75, 0.8, 0.8), // cây nước
-		box(19.7, 1.1, 3, 1.6), // trường kỷ
+		box(19.7, 1.1, 3, 1.4), // sofa
 		box(19.2, 3.55, 2, 1.1), // bàn trà
-		box(22.1, 3.3, 1.5, 1.7), // ghế bành mây
-		box(22.4, 0.7, 0.9, 0.9), // đèn lồng
-		box(17.78, 2.95, 0.6, 0.6), // quạt đứng
-		box(17.55, 0.62, 0.9, 0.9), // chum súng
-		box(9.62, 5.85, 0.8, 0.8), // chậu quất
+		box(22.1, 3.3, 1.5, 1.7), // ghế bành
+		box(22.4, 0.7, 0.9, 0.9), // đèn cây
+		box(17.78, 2.95, 0.6, 0.6), // quạt cây
+		box(17.55, 0.62, 0.9, 0.9), // cây bàng Singapore
+		box(9.62, 5.85, 0.8, 0.8), // trầu bà lá xẻ
 		box(0.45, 11.5, 0.95, 4.2), // kệ tài liệu
 		box(CAT_BED.x, CAT_BED.z, 0.9, 0.9), // ổ mèo
-		box(22.4, 5.8, 0.9, 0.9), // cây mai
+		box(DOG_BED.x, DOG_BED.z, DOG_BED.w, DOG_BED.d), // ổ chó
+		box(22.4, 5.8, 0.9, 0.9), // cây ô liu
 	];
-	// Chỗ xa cửa xếp trước, để người tới sau không phải chen qua người tới trước.
-	const seat = (n: number, x: number, z: number, yaw: number, from: { x: number; z: number }) => add({ id: `meet${n}`, kind: "meet", x, z, yaw, seat: 0.43, from });
-	seat(0, 1.8, 3.1, Math.PI / 2, { x: 0.95, z: 3.1 });
-	for (let i = 0; i < 3; i++) {
-		const x = 2.85 + i * 1.05;
-		seat(i + 1, x, 1.85, 0, { x, z: 1.05 });
-		seat(i + 4, x, 4.35, Math.PI, { x, z: 5.1 });
-		blocks.push(box(x, 1.82, 0.8, 0.7), box(x, 4.38, 0.8, 0.7));
-	}
-	seat(7, 6, 3.1, -Math.PI / 2, { x: 6.8, z: 3.1 });
-	blocks.push(box(1.77, 3.1, 0.7, 0.8), box(6.03, 3.1, 0.7, 0.8));
-	const ring: [number, number][] = [[0.6, 1.0], [0.6, 4.6], [0.75, 5.95], [1.8, 5.95], [2.85, 5.95], [3.9, 5.95], [8.35, 0.7], [8.35, 1.7], [8.35, 2.7], [8.35, 3.7]];
-	ring.forEach(([x, z], i) => add({ id: `meetstand${i}`, kind: "meetstand", x, z, yaw: Math.atan2(3.9 - x, 3.1 - z) }));
+	add({ id: "feed0", kind: "feed", x: 1.7, z: 4.3, yaw: Math.PI });
+	add({ id: "feed1", kind: "feed", x: 3.5, z: 4.3, yaw: Math.PI });
+	for (const [i, x] of [2.1, 3.1].entries()) add({ id: `bench${i}`, kind: "bench", x, z: 0.5, yaw: 0, seat: 0.44, from: { x, z: 1.1 } });
+	add({ id: "chess0", kind: "chess", x: CHESS.x - 0.85, z: CHESS.z, yaw: Math.PI / 2, seat: 0.44, from: { x: CHESS.x - 0.95, z: CHESS.z + 0.75 }, pair: "chess1" });
+	add({ id: "chess1", kind: "chess", x: CHESS.x + 0.85, z: CHESS.z, yaw: -Math.PI / 2, seat: 0.44, from: { x: CHESS.x + 0.95, z: CHESS.z + 0.75 }, pair: "chess0" });
+	// Nằm võng: đầu ở phía -x, chân ở phía +x.
+	add({ id: "hammock", kind: "hammock", x: HAMMOCK.x, z: HAMMOCK.z, yaw: Math.PI / 2, seat: HAMMOCK.low, from: { x: HAMMOCK.x, z: 1.75 } });
 
+	add({ id: "fridge", kind: "fridge", x: 10.4, z: 2.35, yaw: Math.PI });
+	add({ id: "tea", kind: "tea", x: 11.8, z: 2.35, yaw: Math.PI });
 	add({ id: "coffee", kind: "coffee", x: 14.4, z: 2.35, yaw: Math.PI });
 	add({ id: "water", kind: "water", x: 16.5, z: 1.65, yaw: Math.PI });
-	add({ id: "sofa0", kind: "sofa", x: 19.1, z: 1.28, yaw: 0, seat: 0.46, from: { x: 19.1, z: 2.5 } });
-	add({ id: "sofa1", kind: "sofa", x: 20.3, z: 1.28, yaw: 0, seat: 0.46, from: { x: 20.3, z: 2.5 } });
+	add({ id: "sofa0", kind: "sofa", x: 19.1, z: 1.47, yaw: 0, seat: 0.46, from: { x: 19.1, z: 2.5 } });
+	add({ id: "sofa1", kind: "sofa", x: 20.3, z: 1.47, yaw: 0, seat: 0.46, from: { x: 20.3, z: 2.5 } });
 	add({ id: "nap", kind: "nap", x: 21.95, z: 3.3, yaw: -Math.PI / 2, seat: 0.46, from: { x: 20.85, z: 3.3 } });
-	add({ id: "window0", kind: "window", x: 10.2, z: 2.4, yaw: Math.PI });
-	add({ id: "window1", kind: "window", x: 12.4, z: 2.4, yaw: Math.PI });
-	add({ id: "window2", kind: "window", x: 17.6, z: 1.75, yaw: Math.PI }); // ngắm hoa súng
+	add({ id: "window0", kind: "window", x: 13.1, z: 2.4, yaw: Math.PI });
+	add({ id: "window1", kind: "window", x: 17.6, z: 1.75, yaw: Math.PI }); 
 	const chat: [number, number][] = [[10.8, 4.9], [13.6, 4.5], [16.6, 4.9]];
 	chat.forEach(([x, z], i) => {
 		add({ id: `chat${i}a`, kind: "chat", x: x - 0.5, z, yaw: Math.PI / 2 - 0.35, pair: `chat${i}b` });

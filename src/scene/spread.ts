@@ -1,10 +1,12 @@
 // Tách các nhãn chồng nhau trên màn hình: ai đứng gần camera giữ chỗ, người phía sau nhích lên trên.
 /** Khung nhãn theo điểm ảnh: `x` là giữa, `y` là đáy; `off` đang nhích lên bao nhiêu, `to` là đích. */
-export interface Tag { x: number; y: number; w: number; h: number; off: number; to: number }
+export interface Tag { x: number; y: number; w: number; h: number; off: number; to: number;
+	/** Nhãn thực tập sinh: luôn nhường chỗ cho nhãn nhân viên. */
+	low?: boolean }
 
 const GAP = 3;
 /** Cộng nửa độ nhích hiện có để hai người đi ngang nhau không đổi thứ tự liên tục. */
-const order = (a: Tag, b: Tag) => (b.y - b.off / 2) - (a.y - a.off / 2);
+const order = (a: Tag, b: Tag) => +!!a.low - +!!b.low || (b.y - b.off / 2) - (a.y - a.off / 2);
 
 /** Gọi mỗi khung hình; xếp lại `tags` tại chỗ. Trả về true khi còn nhãn đang trôi. */
 export function spread(tags: Tag[], dt: number): boolean {

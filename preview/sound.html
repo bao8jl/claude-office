@@ -1,3 +1,8 @@
-<!doctype html><meta charset="utf-8"><title>Đo âm thanh</title>
-<style>body{font:14px system-ui;margin:24px;background:#fff6e9;color:#3a2f3d}td,th{padding:4px 10px;text-align:right;border-bottom:1px solid #e3d3bf}td:first-child{text-align:left}.bad{background:#f7b9ae}button{margin:4px}canvas{display:block;background:#fff}</style>
-<div id="play"></div><table id="table"></table><pre id="log"></pre><script type="module" src="./sound.ts"></script>
+<!doctype html><meta charset="utf-8"><title>Nghe và đo âm thanh</title>
+<style>body{font:14px system-ui;margin:24px;background:#fff6e9;color:#3a2f3d}td,th{padding:3px 10px;text-align:right;border-bottom:1px solid #e3d3bf}td:first-child,th:first-child{text-align:left}.bad{background:#f7b9ae}button{margin:3px;padding:6px 10px}fieldset{border:1px solid #e3d3bf;margin:8px 0}</style>
+<fieldset><legend>Tiếng động</legend><div id="play"></div></fieldset>
+<fieldset><legend>Gõ phím</legend><div id="type"></div></fieldset>
+<fieldset><legend>Tiếng nền theo giờ</legend><div id="bed"></div></fieldset>
+<fieldset><legend>To nhỏ</legend>Tiếng động <input id="volume" type="range" min="0" max="1" step="0.01" value="0.5"> Nhạc nền <input id="music" type="range" min="0" max="1" step="0.01" value="0"></fieldset>
+<fieldset><legend>Từng tệp</legend><div id="files"></div></fieldset>
+<table id="table"></table><script type="module" src="./sound.ts"></script>

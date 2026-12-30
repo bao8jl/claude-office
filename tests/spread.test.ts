@@ -41,3 +41,10 @@ test("cách xếp nào rồi cũng đứng yên", () => {
 	}
 	assert.equal(spread([{ ...tag(NaN, NaN) }, tag(1, 1)], 1 / 30), false);
 });
+
+test("nhãn thực tập sinh nhường chỗ cho nhãn nhân viên dù đứng gần máy quay hơn", () => {
+	const young = { ...tag(100, 310), low: true }, old = tag(105, 300), tags = [young, old];
+	for (let i = 0; i < 100; i++) spread(tags, 1 / 30);
+	assert.equal(old.off, 0);
+	assert.ok(young.off > 0 && !clash(young, old));
+});

@@ -16,9 +16,13 @@ test("5 người: đủ mọi trạng thái, có người về và người tớ
 				assert.equal(w.idleSince > 0, w.action === "idle");
 				assert.equal(w.since > 0, w.action !== "idle");
 				assert.equal(w.interns.length > 0, w.action === "delegate");
+				assert.ok(w.interns.every(i => i.sentence && i.job && i.since > 0 && !i.sentence.includes("*")));
+				assert.ok(w.chat.length && w.chat.length <= 12 && w.chat.every((t, i) => t.text && t.at <= now && (!i || t.at >= w.chat[i - 1].at)));
+				assert.ok(w.model && w.tokens > 0 && demo.project(w.id).git);
 				assert.ok(w.steps.length <= 6 && w.steps.every((s, i) => s.at <= now && (!i || s.at <= w.steps[i - 1].at)));
 			}
 		}
+		assert.ok(demo.journal.length > 5 && demo.journal.every((d, i, all) => d.ms > 0 && d.ask && (!i || d.at <= all[i - 1].at)));
 		assert.equal(seen.size, 10, [...seen].join());
 		assert.equal(fewest, 4);
 		assert.ok(ids.size > 5);

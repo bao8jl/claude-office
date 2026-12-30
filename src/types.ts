@@ -26,6 +26,8 @@ export interface Worker {
 export interface Done { id: string; project: string; ask: string; at: number; ms: number }
 export interface Stats { done: number; workMs: number; atLeast: boolean; best: string; bestMs: number }
 export interface Office { workers: Worker[]; stats: Stats; visible: boolean;
+	/** Sếp đã rời máy vài phút. */
+	away?: boolean;
 	/** Việc xong hôm nay, mới nhất trước, tối đa 60. */
 	journal: Done[];
 }

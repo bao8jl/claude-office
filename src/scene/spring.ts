@@ -23,6 +23,11 @@ export class Spring {
 		return this.x;
 	}
 }
+/** Một loạt lò xo cùng độ cứng: các số từ `from` tới trước `to` đuổi theo `goal`. */
+export function chase(x: Float32Array, v: Float32Array, goal: Float32Array, from: number, to: number, w: number, z: number, dt: number) {
+	tune(w, z, dt);
+	for (let i = from; i < to; i++) { const e = x[i] - goal[i], s = v[i]; x[i] = goal[i] + A * e + B * s; v[i] = D * e + F * s; }
+}
 export const wrap = (a: number) => a - PI * 2 * Math.round(a / (PI * 2));
 /** Lò xo cho góc: luôn quay đường ngắn. */
 export class Swivel extends Spring {

@@ -9,7 +9,8 @@ export type Color = THREE.ColorRepresentation;
 /** `r` bo cạnh, `q` số nấc bo (món to nhìn gần thì 2-3). */
 interface Turn { r?: number; q?: number; rx?: number; ry?: number; rz?: number }
 /** Màu riêng của vài món, chưa đáng vào bảng chung. */
-export const VN = { cane: "#b98a4c", glaze: "#8a4f36", china: "#fffaf2", mint: "#bcd8d6", chrome: "#dfe4e8", tea: "#b5672f", coffee: "#4b2c20", kumquat: "#ff9d2e", mai: "#ffd23f", iron: "#4a4450" };
+export const VN = { china: "#fffaf2", chrome: "#dfe4e8", tea: "#b5672f", coffee: "#4b2c20", iron: "#3b3a42", milk: "#d9b38c" };
+export const GREEN = [C.leaf, C.leafDark, "#68a05f", "#94bf6e"];
 
 /** Số ngẫu nhiên cố định theo hạt giống, để đồ trên bàn không đổi giữa các lần dựng. */
 export function dice(seed: number): () => number {
@@ -23,40 +24,67 @@ export function dice(seed: number): () => number {
 }
 export const tone = (c: Color, k: number) => new THREE.Color(c).multiplyScalar(k);
 
-/** Túi khối: `y` luôn là mặt dưới của món, đỡ phải cộng nửa chiều cao. */
+/** Hộp vát cạnh 44 tam giác; pháp tuyến chuyển dần qua chỗ vát nên nhìn như bo tròn. */
+function bevel(w: number, h: number, d: number, r: number): THREE.BufferGeometry {
+	const half = [w / 2, h / 2, d / 2], pos: number[] = [], nor: number[] = [];
+	type V = { p: number[]; n: number[] };
+	const v = (axis: number, s: number[]): V => ({ p: s.map((k, i) => k * (half[i] - (i === axis ? 0 : r))), n: s.map((k, i) => (i === axis ? k : 0)) });
+	const tri = (a: V, b: V, c: V) => {
+		const e = a.p.map((x, i) => b.p[i] - x), f = a.p.map((x, i) => c.p[i] - x);
+		const out = (e[1] * f[2] - e[2] * f[1]) * a.p[0] + (e[2] * f[0] - e[0] * f[2]) * a.p[1] + (e[0] * f[1] - e[1] * f[0]) * a.p[2];
+		for (const q of out > 0 ? [a, b, c] : [a, c, b]) { pos.push(...q.p); nor.push(...q.n); }
+	};
+	for (let a = 0; a < 3; a++) {
+		const b = (a + 1) % 3, c = (a + 2) % 3, at = (sa: number, sb: number, sc: number) => { const s = [0, 0, 0]; s[a] = sa; s[b] = sb; s[c] = sc; return s; };
+		for (const s of [-1, 1]) {
+			const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, k]) => v(a, at(s, u, k)));
+			tri(q[0], q[1], q[2]); tri(q[0], q[2], q[3]);
+			for (const k of [-1, 1]) { // cạnh chạy dọc trục c, giữa mặt a và mặt b
+				const [p0, p1, p2, p3] = [v(a, at(s, k, -1)), v(a, at(s, k, 1)), v(b, at(s, k, 1)), v(b, at(s, k, -1))];
+				tri(p0, p1, p2); tri(p0, p2, p3);
+			}
+		}
+	}
+	for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) tri(v(0, [x, y, z]), v(1, [x, y, z]), v(2, [x, y, z]));
+	const g = new THREE.BufferGeometry();
+	g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+	return g;
+}
+const SIZE = new THREE.Vector3();
+
+/** Túi khối: `y` luôn là mặt dưới của món, đỡ phải cộng nửa chiều cao. Tự chia món lớn (có đổ bóng) và món nhỏ (không). */
 export class Bag {
-	private parts = new Parts();
-	private used = false;
-	private ready: THREE.BufferGeometry[] = [];
+	private big = new Parts(); private small = new Parts();
+	private used = [false, false];
+	private ready: [THREE.BufferGeometry, boolean][] = [];
 	box(w: number, h: number, d: number, color: Color, x: number, y: number, z: number, o: Turn = {}): this {
-		const g = o.r ? new RoundedBoxGeometry(w, h, d, o.q ?? 1, Math.min(o.r, w / 2.01, h / 2.01, d / 2.01)) : new THREE.BoxGeometry(w, h, d);
-		this.parts.add(g, color, { x, y: y + h / 2, z, rx: o.rx, ry: o.ry, rz: o.rz });
-		g.dispose();
-		this.used = true;
-		return this;
+		const r = o.r ? Math.min(o.r, w / 2.01, h / 2.01, d / 2.01) : 0;
+		return this.any(!r ? new THREE.BoxGeometry(w, h, d) : (o.q ?? 1) > 1 ? new RoundedBoxGeometry(w, h, d, 1, r) : bevel(w, h, d, r), color, { x, y: y + h / 2, z, rx: o.rx, ry: o.ry, rz: o.rz });
 	}
 	cyl(rTop: number, rBottom: number, h: number, color: Color, x: number, y: number, z: number, seg = 12, o: Turn = {}): this {
-		this.parts.cyl(rTop, rBottom, h, color, { x, y: y + h / 2, z, rx: o.rx, ry: o.ry, rz: o.rz }, seg);
-		this.used = true;
-		return this;
+		return this.any(new THREE.CylinderGeometry(rTop, rBottom, h, seg), color, { x, y: y + h / 2, z, rx: o.rx, ry: o.ry, rz: o.rz });
 	}
-	ball(r: number, color: Color, x: number, y: number, z: number, o: At = {}, seg = 10): this { return this.any(new THREE.SphereGeometry(r, seg, Math.ceil(seg * 0.7)), color, { ...o, x, y, z }); }
+	ball(r: number, color: Color, x: number, y: number, z: number, o: At = {}, seg = 9): this { return this.any(new THREE.SphereGeometry(r, seg, Math.ceil(seg * 0.62)), color, { ...o, x, y, z }); }
 	any(g: THREE.BufferGeometry, color: Color, at: At): this {
-		this.parts.add(g, color, at);
+		g.computeBoundingBox();
+		g.boundingBox!.getSize(SIZE);
+		const [, mid, max] = [SIZE.x * (at.sx ?? 1), SIZE.y * (at.sy ?? 1), SIZE.z * (at.sz ?? 1)].sort((a, b) => a - b), casts = max >= 0.35 && (mid >= 0.1 || max >= 1);
+		(casts ? this.big : this.small).add(g, color, at);
+		this.used[casts ? 0 : 1] = true;
 		g.dispose();
-		this.used = true;
 		return this;
 	}
-	put(g: THREE.BufferGeometry, x: number, y: number, z: number, ry = 0, s: number | [number, number, number] = 1): this {
+	put(g: THREE.BufferGeometry, x: number, y: number, z: number, ry = 0, s: number | [number, number, number] = 1, casts = true): this {
 		const [sx, sy, sz] = typeof s === "number" ? [s, s, s] : s;
-		this.ready.push(g.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(sx, sy, sz))));
+		this.ready.push([g.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(sx, sy, sz))), casts]);
 		return this;
 	}
 	/** Dựng một món quanh gốc của nó rồi mới xoay và đặt vào chỗ. */
 	sub(x: number, y: number, z: number, ry: number, s: number | [number, number, number], make: (b: Bag) => void): this {
 		const b = new Bag();
 		make(b);
-		return this.put(b.geometry(), x, y, z, ry, s);
+		b.split().forEach((g, i) => { if (g.attributes.position) this.put(g, x, y, z, ry, s, !i); g.dispose(); });
+		return this;
 	}
 	/** Đồ tiện tròn: chum, chậu, ấm; mỗi điểm là [bán kính, độ cao]. */
 	lathe(p: [number, number][], color: Color, x: number, y: number, z: number, seg = 16): this { return this.any(new THREE.LatheGeometry(p.map(([r, h]) => new THREE.Vector2(r, h)), seg), color, { x, y, z }); }
@@ -67,13 +95,20 @@ export class Bag {
 		return this.any(new THREE.CylinderGeometry(r1, r0, l, seg), color, { x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z: (a[2] + c[2]) / 2, rx: e.x, ry: e.y, rz: e.z });
 	}
 	tube(p: number[][], r: number, color: Color, seg = 12, side = 5): this { return this.any(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p.map(q => new THREE.Vector3(q[0], q[1], q[2]))), seg, r, side), color, {}); }
-	geometry(): THREE.BufferGeometry {
-		const list = this.used ? [this.parts.geometry(), ...this.ready] : this.ready;
+	private take(small: boolean): THREE.BufferGeometry[] {
+		const i = small ? 1 : 0, list = this.ready.filter(r => r[1] !== small).map(r => r[0]);
+		if (this.used[i]) list.push((small ? this.small : this.big).geometry());
+		this.ready = this.ready.filter(r => r[1] === small); this.used[i] = false;
+		return list;
+	}
+	private join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
 		const g = list.length ? mergeGeometries(list, false) : new THREE.BufferGeometry();
 		for (const l of list) l.dispose();
-		this.ready = []; this.used = false;
 		return g;
 	}
+	/** Hai lưới: món lớn có đổ bóng, món nhỏ không. */
+	split(): [THREE.BufferGeometry, THREE.BufferGeometry] { return [this.join(this.take(false)), this.join(this.take(true))]; }
+	geometry(): THREE.BufferGeometry { return this.join([...this.take(false), ...this.take(true)]); }
 }
 
 /** Các tấm phẳng có ảnh và độ trong ở từng đỉnh: bóng, quầng sáng, kính, tranh. */
@@ -121,9 +156,9 @@ export class Quads {
 /** Ảnh quầng tròn ở nửa trái, ô vuông mềm ở nửa phải (vẽ trong art.ts). */
 export const ROUND = [0.004, 0, 0.496, 1], SQUARE = [0.504, 0, 0.996, 1];
 export const WARM = "#ffbe73";
-/** `solid` ăn sáng bình thường, `lit` là chao đèn tự sáng, `halo` là quầng sáng giả ban đêm. */
-export interface Out { solid: Bag; lit: Bag; halo: Quads }
-export const makeOut = (): Out => ({ solid: new Bag(), lit: new Bag(), halo: new Quads() });
+/** `solid` ăn sáng bình thường, `leaf` lay theo gió, `lit` là chao đèn tự sáng, `halo` là quầng sáng giả ban đêm. */
+export interface Out { solid: Bag; leaf: Bag; lit: Bag; halo: Quads }
+export const makeOut = (): Out => ({ solid: new Bag(), leaf: new Bag(), lit: new Bag(), halo: new Quads() });
 
 export const BOOKS = ["#d97757", "#4f9d9a", "#eeb24c", "#6a4c6b", "#7fae6b", "#e58a96", "#5b8fd1", "#f3e3c8", "#b9503f", "#3f6f73", "#8a78c9", "#c98f6b"];
 
@@ -137,22 +172,28 @@ export function phin(b: Bag, x: number, y: number, z: number, s = 1) {
 	b.cyl(0.066 * s, 0.056 * s, 0.05 * s, "#f0d9b4", x, y, z, 12).cyl(0.07 * s, 0.066 * s, 0.075 * s, VN.coffee, x, y + 0.05 * s, z, 12);
 	b.cyl(0.105 * s, 0.105 * s, 0.014 * s, C.steel, x, y + 0.125 * s, z, 14).cyl(0.068 * s, 0.062 * s, 0.1 * s, VN.chrome, x, y + 0.139 * s, z, 14).cyl(0.074 * s, 0.074 * s, 0.014 * s, C.steel, x, y + 0.239 * s, z, 14).ball(0.018 * s, VN.iron, x, y + 0.262 * s, z, {}, 6);
 }
-export function cup(b: Bag, x: number, y: number, z: number, s = 1) {
-	b.cyl(0.05 * s, 0.032 * s, 0.065 * s, VN.china, x, y, z, 10).cyl(0.051 * s, 0.05 * s, 0.014 * s, C.indigo, x, y + 0.04 * s, z, 10).cyl(0.042 * s, 0.042 * s, 0.004, VN.tea, x, y + 0.064 * s, z, 10);
-}
-/** Ấm trà sứ men lam. */
-export function teapot(b: Bag, x: number, y: number, z: number, ry: number, s = 1) {
+export function cup(b: Bag, x: number, y: number, z: number, s = 1) { b.cyl(0.048 * s, 0.036 * s, 0.065 * s, VN.china, x, y, z, 9).cyl(0.041 * s, 0.041 * s, 0.004, VN.tea, x, y + 0.064 * s, z, 9); }
+/** Ấm trà gốm mờ, quai gỗ sồi. */
+export function teapot(b: Bag, x: number, y: number, z: number, ry: number, s = 1, color: Color = C.forest) {
 	b.sub(x, y, z, ry, s, b => {
-		b.lathe([[0, 0], [0.075, 0], [0.13, 0.07], [0.125, 0.13], [0.07, 0.185], [0, 0.19]], VN.china, 0, 0, 0, 14).cyl(0.131, 0.128, 0.022, C.indigo, 0, 0.075, 0, 14).cyl(0.03, 0.074, 0.025, C.indigo, 0, 0.18, 0, 12).ball(0.02, VN.china, 0, 0.22, 0, {}, 6);
-		b.limb([0.1, 0.07, 0], [0.21, 0.17, 0], 0.026, 0.016, VN.china, 7).any(new THREE.TorusGeometry(0.1, 0.012, 5, 12, Math.PI), VN.cane, { y: 0.17 });
+		b.lathe([[0, 0], [0.085, 0], [0.13, 0.06], [0.12, 0.13], [0.06, 0.17], [0, 0.175]], color, 0, 0, 0, 12).cyl(0.02, 0.02, 0.03, C.oak, 0, 0.17, 0, 7);
+		b.limb([0.1, 0.07, 0], [0.2, 0.15, 0], 0.024, 0.015, color, 6).any(new THREE.TorusGeometry(0.1, 0.012, 4, 10, Math.PI), C.oak, { y: 0.15 });
 	});
 }
-export function pile(b: Bag, x: number, y: number, z: number, n: number, rnd: () => number) {
+/** Trà sữa trân châu mang về: ly nhựa trong, ống hút to. */
+export function boba(b: Bag, x: number, y: number, z: number, s = 1, tea: Color = VN.milk) {
+	b.cyl(0.052 * s, 0.043 * s, 0.045 * s, "#3b2620", x, y, z, 9).cyl(0.062 * s, 0.052 * s, 0.1 * s, tea, x, y + 0.045 * s, z, 9).cyl(0.066 * s, 0.066 * s, 0.012 * s, C.white, x, y + 0.145 * s, z, 9).cyl(0.012 * s, 0.012 * s, 0.13 * s, C.clay, x + 0.012 * s, y + 0.13 * s, z, 5, { rz: -0.15 });
+}
+/** Cà phê mang đi: ly giấy, nắp đen, vòng giữ nhiệt. */
+export function togo(b: Bag, x: number, y: number, z: number, sleeve: Color, s = 1) { b.cyl(0.057 * s, 0.043 * s, 0.15 * s, C.linen, x, y, z, 10).cyl(0.055 * s, 0.049 * s, 0.06 * s, sleeve, x, y + 0.045 * s, z, 10).cyl(0.05 * s, 0.06 * s, 0.022 * s, C.black, x, y + 0.15 * s, z, 10); }
+/** Chồng sách; trả về độ cao mặt trên. */
+export function pile(b: Bag, x: number, y: number, z: number, n: number, rnd: () => number): number {
 	for (let i = 0; i < n; i++) {
 		const h = 0.035 + rnd() * 0.03, w = 0.3 - i * 0.02, ry = (rnd() - 0.5) * 0.6;
-		b.box(w, h, 0.21, BOOKS[Math.floor(rnd() * BOOKS.length)], x, y, z, { ry }).box(w - 0.02, h * 0.6, 0.2, C.cream, x + 0.012, y + h * 0.2, z + 0.008, { ry });
+		b.box(w, h, 0.21, BOOKS[Math.floor(rnd() * BOOKS.length)], x, y, z, { ry }).box(w - 0.02, h * 0.6, 0.2, C.cream, x + 0.015, y + h * 0.2, z + 0.011, { ry });
 		y += h;
 	}
+	return y;
 }
 export function pot(b: Bag, x: number, y: number, z: number, r: number, h: number, color: Color) {
 	b.lathe([[0, 0], [r * 0.7, 0], [r * 0.98, h * 0.5], [r, h * 0.8], [r * 1.12, h * 0.84], [r * 1.12, h], [r * 0.95, h]], color, x, y, z, 14).cyl(r * 0.96, r * 0.96, 0.01, "#4b3326", x, y + h * 0.96, z, 12);
@@ -161,7 +202,7 @@ export function pot(b: Bag, x: number, y: number, z: number, r: number, h: numbe
 export function sparkShape(r: number, rays = 11): THREE.BufferGeometry {
 	const g = mergeGeometries(Array.from({ length: rays }, (_, i) => {
 		const l = r * [1, 0.84, 0.95, 0.8][i % 4], w = r * 0.105;
-		return new THREE.CapsuleGeometry(w, l - w, 2, 6).translate(0, (l - w) / 2, 0).rotateZ((-i / rays) * Math.PI * 2 + 0.12);
+		return new THREE.CapsuleGeometry(w, l - w, 1, 6).translate(0, (l - w) / 2, 0).rotateZ((-i / rays) * Math.PI * 2 + 0.12);
 	}), false)!;
 	return g.scale(1, 1, 0.5);
 }
@@ -173,12 +214,6 @@ export function mascot(b: Bag, x: number, y: number, z: number, s = 1, ry = 0) {
 		for (const u of [-0.095, -0.04, 0.04, 0.095]) b.box(0.032, 0.07, 0.08, C.clay, u, 0, 0);
 		for (const u of [-0.065, 0.065]) b.box(0.026, 0.055, 0.012, C.dark, u, 0.125, 0.08);
 	});
-}
-/** Nón lá úp, quai lụa. */
-export function hat(b: Bag, x: number, y: number, z: number, r: number, o: At = {}) {
-	b.any(new THREE.ConeGeometry(r, r * 0.62, 20), C.straw, { ...o, x, y: y + r * 0.31, z });
-	if (o.rx || o.rz) return;
-	for (const k of [0.32, 0.62, 0.95]) b.any(new THREE.TorusGeometry(r * k, r * 0.018, 4, 18), C.bamboo, { x, y: y + r * 0.62 * (1 - k) + r * 0.01, z, rx: Math.PI / 2 });
 }
 export function cactus(b: Bag, x: number, y: number, z: number, s: number, kind: number, potColor: Color = C.clay) {
 	pot(b, x, y, z, 0.1 * s, 0.13 * s, potColor);
@@ -203,13 +238,31 @@ export function plant(b: Bag, x: number, y: number, z: number, size: number, lea
 		b.limb([x, y + ph, z], [lx, top, lz], size * 0.014, size * 0.009, C.leafDark, 4);
 	}
 }
-/** Cây lưỡi hổ thon, cho góc hẹp. */
-export function sansevieria(b: Bag, x: number, y: number, z: number, size: number, seed: number, potColor: Color) {
-	const rnd = dice(seed);
-	pot(b, x, y, z, size * 0.2, size * 0.32, potColor);
-	for (let i = 0; i < 9; i++) {
-		const a = i * 2.4, r = size * 0.1 * Math.sqrt(i / 9), h = size * (0.5 + rnd() * 0.35);
-		b.any(new THREE.ConeGeometry(size * 0.055, h, 4), i % 3 ? C.leafDark : "#8db66a", { x: x + Math.sin(a) * r * 1.6, y: y + size * 0.3 + h / 2, z: z + Math.cos(a) * r * 1.6, rx: Math.cos(a) * 0.14, rz: -Math.sin(a) * 0.14, sz: 0.55, ry: a });
+/** Phiến lá hai mặt mọc từ `p` theo hướng `a`, ngóc lên `up`, rũ dần `droop`; pháp tuyến hướng lên cho sáng mềm. */
+export function blade(b: Bag, p: number[], a: number, len: number, wide: number, up: number, droop: number, color: Color, widths = [0.35, 1, 0.75, 0]) {
+	const n = widths.length - 1, sx = Math.cos(a), sz = -Math.sin(a), rows: number[][][] = [];
+	let [x, y, z] = p, e = up;
+	for (let i = 0; i <= n; i++) {
+		const w = (widths[i] * wide) / 2;
+		rows.push([[x - sx * w, y, z - sz * w], [x + sx * w, y, z + sz * w]]);
+		x += (Math.sin(a) * Math.cos(e) * len) / n; y += (Math.sin(e) * len) / n; z += (Math.cos(a) * Math.cos(e) * len) / n;
+		e -= droop / n;
+	}
+	const pos: number[] = [], nor: number[] = [];
+	for (let i = 0; i < n; i++) {
+		const [l0, r0] = rows[i], [l1, r1] = rows[i + 1];
+		for (const t of [[l0, r0, r1], [l0, r1, r0], [l0, r1, l1], [l0, l1, r1]]) for (const q of t) { pos.push(...q); nor.push(Math.sin(a) * 0.35, 0.9, Math.cos(a) * 0.35); }
+	}
+	const g = new THREE.BufferGeometry();
+	g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+	b.any(g, color, {});
+}
+/** Lưỡi hổ: phiến lá dựng thẳng, viền nhạt. */
+export function sansevieria(o: Out, x: number, y: number, z: number, size: number, potColor: Color) {
+	o.solid.cyl(size * 0.2, size * 0.16, size * 0.34, potColor, x, y, z, 14).cyl(size * 0.18, size * 0.18, 0.01, "#4b3326", x, y + size * 0.335, z, 10);
+	for (let i = 0; i < 11; i++) {
+		const a = i * 2.4, r = size * 0.045 * Math.sqrt(i), p = [x + Math.sin(a) * r, y + size * 0.32, z + Math.cos(a) * r], l = size * (0.5 + ((i * 7) % 5) * 0.08);
+		blade(o.leaf, p, a, l, size * 0.13, 1.42, 0.12, "#b9c476", [0.7, 1, 0.8, 0]); blade(o.leaf, [p[0] + Math.sin(a) * 0.003, p[1], p[2] + Math.cos(a) * 0.003], a, l * 0.97, size * 0.09, 1.42, 0.12, i % 2 ? C.leafDark : "#3f6d4a", [0.7, 1, 0.8, 0]);
 	}
 }
 export function vine(b: Bag, x: number, y: number, z: number, long: number, seed: number, dx: number, dz: number) {

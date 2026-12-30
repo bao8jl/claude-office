@@ -1,20 +1,21 @@
-// Mọi thứ vẽ bằng ảnh, trừ màn hình máy tính: tranh, biển tên, bảng trắng, bảng thống kê, sàn, trời.
+// Mọi thứ vẽ bằng ảnh, trừ màn hình máy tính: tranh, biển tên, bảng thống kê, sàn nhà, sân trong.
 import * as THREE from "three";
 import { dice } from "./furniture.ts";
 import { picture } from "./geo.ts";
+import { POND, YARD } from "../sim/layout.ts";
 import { C, projectColor } from "./palette.ts";
 
 export type Ctx = CanvasRenderingContext2D;
 export const font = (px: number, w = 700) => `${w} ${px}px "Be Vietnam Pro", sans-serif`;
-/** Viết một dòng vừa bề ngang: nhỏ dần tới `least`, vẫn dài thì chấm lửng. */
+/** Viết một dòng vừa bề ngang: thu nhỏ dần tới cỡ `least`, vẫn dài thì chấm lửng. Giữ một cỡ chữ rồi thu bằng phép vẽ, vì mỗi cỡ mới trình duyệt mất vài ms. */
 export function fit(c: Ctx, text: string, x: number, y: number, max: number, px: number, least: number, w = 700) {
 	c.font = font(px, w);
-	while (px > least && c.measureText(text).width > max) c.font = font(px -= 1, w);
-	if (c.measureText(text).width > max) {
-		while (text && c.measureText(text + "…").width > max) text = text.slice(0, -1);
+	const k = Math.min(1, Math.max(least / px, max / c.measureText(text).width));
+	if (c.measureText(text).width * k > max + 0.5) {
+		while (text && c.measureText(text + "…").width * k > max) text = text.slice(0, -1);
 		text = text.trimEnd() + "…";
 	}
-	c.fillText(text, x, y);
+	c.save(); c.translate(x, y); c.scale(k, k); c.fillText(text, 0, 0); c.restore();
 }
 export function round(c: Ctx, x: number, y: number, w: number, h: number, r: number, fill: string) {
 	c.fillStyle = fill;
@@ -35,7 +36,7 @@ export function spark(c: Ctx, x: number, y: number, r: number, color: string) {
 // --- Ảnh dùng chung --------------------------------------------------------------------------------------------------
 /** Nửa trái là quầng tròn, nửa phải là ô vuông mép mềm. */
 export function blobTexture(): THREE.CanvasTexture {
-	return picture(256, 128, c => {
+	return still(picture(256, 128, c => {
 		const im = c.createImageData(256, 128);
 		for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) {
 			const u = Math.abs(((x % 128) - 63.5) / 62), v = Math.abs((y - 63.5) / 62), soft = (k: number) => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
@@ -43,83 +44,83 @@ export function blobTexture(): THREE.CanvasTexture {
 			im.data[k] = im.data[k + 1] = im.data[k + 2] = 255; im.data[k + 3] = a * 255;
 		}
 		c.putImageData(im, 0, 0);
-	});
+	}));
 }
-/** Ván sàn: mười lăm hàng ván so le, lặp lại mỗi sáu đơn vị. */
+/** Ảnh vẽ một lần rồi thôi: nạp lên card màn hình xong thì trả lại bộ nhớ của khung vẽ. Cỡ thật giữ ở userData. */
+function still(t: THREE.CanvasTexture): THREE.CanvasTexture {
+	const canvas = t.image as HTMLCanvasElement;
+	t.userData = { w: canvas.width, h: canvas.height };
+	t.onUpdate = () => { canvas.width = canvas.height = 0; };
+	return t;
+}
+const tiled = (w: number, h: number, draw: (c: Ctx) => void) => { const t = still(picture(w, h, draw)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
+/** Sàn gỗ sồi sáng: mười hai hàng ván so le, lặp lại mỗi sáu đơn vị. */
 export function floorTexture(): THREE.CanvasTexture {
-	const t = picture(1024, 1024, c => {
-		const rnd = dice(9), h = 1024 / 14;
-		for (let r = 0; r < 14; r++) {
-			let x = -rnd() * 300;
+	return tiled(512, 512, c => {
+		const rnd = dice(9), h = 512 / 12;
+		for (let r = 0; r < 12; r++) {
+			let x = -rnd() * 150;
 			const first = x;
-			while (x < 1024) {
-				let w = 260 + rnd() * 240;
-				if (x + w > 1024 + first - 120) w = 1024 + first - x; // khớp với ván đầu hàng khi lặp
-				const l = 66 + rnd() * 8, hue = 27 + rnd() * 5;
-				for (const o of [0, 1024]) {
-					c.fillStyle = `hsl(${hue} 44% ${l + 1}%)`; c.fillRect(x + o, r * h, w, h);
-					c.fillStyle = `hsl(${hue} 45% ${l - 5}% / .5)`;
-					for (let i = 0; i < 4; i++) c.fillRect(x + o + 10 + ((i * 97) % Math.max(20, w - 120)), r * h + 9 + i * 15, 60 + ((i * 53) % 90), 2);
-					c.fillStyle = "hsl(22 42% 47% / .75)"; c.fillRect(x + o, r * h, 3, h);
+			while (x < 512) {
+				let w = 130 + rnd() * 120;
+				if (x + w > 512 + first - 60) w = 512 + first - x; // khớp với ván đầu hàng khi lặp
+				const l = 73 + rnd() * 6, hue = 31 + rnd() * 4;
+				for (const o of [0, 512]) {
+					c.fillStyle = `hsl(${hue} 42% ${l}%)`; c.fillRect(x + o, r * h, w, h);
+					c.fillStyle = `hsl(${hue} 40% ${l - 5}% / .5)`;
+					for (let i = 0; i < 4; i++) c.fillRect(x + o + 5 + ((i * 49) % Math.max(10, w - 60)), r * h + 6 + i * 9, 30 + ((i * 27) % 45), 1);
+					c.fillStyle = "hsl(28 32% 52% / .7)"; c.fillRect(x + o, r * h, 1.5, h);
 				}
 				x += w;
-				if (x >= 1024 + first - 1) break;
+				if (x >= 512 + first - 1) break;
 			}
-			c.fillStyle = "hsl(22 42% 47% / .75)"; c.fillRect(0, r * h, 1024, 3);
-			c.fillStyle = "hsl(35 80% 82% / .5)"; c.fillRect(0, r * h + 3, 1024, 2);
+			c.fillStyle = "hsl(28 32% 52% / .7)"; c.fillRect(0, r * h, 512, 1.5);
 		}
 	});
-	t.wrapS = t.wrapT = THREE.RepeatWrapping;
-	t.anisotropy = 8;
-	return t;
 }
-/** Bốn viên gạch bông lặp lại: bông spark giữa viên, cánh sen ở góc, ghép bốn viên thành hoa tròn. */
+/** Gạch terrazzo khổ lớn cho bếp và sảnh, bốn viên lặp lại. */
 export function tileTexture(): THREE.CanvasTexture {
-	const t = picture(512, 512, c => {
-		for (let i = 0; i < 4; i++) {
-			c.save(); c.translate((i % 2) * 256, (i >> 1) * 256); c.beginPath(); c.rect(0, 0, 256, 256); c.clip();
-			c.fillStyle = C.paper; c.fillRect(0, 0, 256, 256);
-			for (const [x, y] of [[0, 0], [256, 0], [0, 256], [256, 256]]) { disc(c, x, y, 104, C.teal); disc(c, x, y, 82, C.paper); disc(c, x, y, 66, C.indigo); disc(c, x, y, 30, C.mustard); }
-			for (let k = 0; k < 4; k++) { c.save(); c.translate(128, 128); c.rotate((k * Math.PI) / 2); c.fillStyle = C.teal; c.beginPath(); c.moveTo(0, -128); c.quadraticCurveTo(24, -104, 0, -80); c.quadraticCurveTo(-24, -104, 0, -128); c.fill(); c.restore(); }
-			spark(c, 128, 128, 68, C.clay);
-			c.strokeStyle = "rgb(110 80 60 / .45)"; c.lineWidth = 4; c.strokeRect(0, 0, 256, 256);
-			c.restore();
+	return tiled(256, 256, c => {
+		const rnd = dice(21);
+		c.fillStyle = "#e6e1d8"; c.fillRect(0, 0, 256, 256);
+		for (let i = 0; i < 420; i++) {
+			const x = rnd() * 256, y = rnd() * 256, r = 1 + rnd() * rnd() * 5, a = rnd() * 3;
+			c.fillStyle = ["#b9b2a6", "#cf9576", "#8c9a8f", "#d8c9a8", "#f7f4ee", "#a39a90"][i % 6];
+			for (const dx of [-256, 0, 256]) for (const dy of [-256, 0, 256]) { c.beginPath(); c.ellipse(x + dx, y + dy, r, r * 0.65, a, 0, 5.2); c.fill(); }
 		}
+		c.fillStyle = "rgb(140 130 120 / .55)";
+		for (const k of [0, 128]) { c.fillRect(0, k, 256, 1.2); c.fillRect(k, 0, 1.2, 256); }
 	});
-	t.wrapS = t.wrapT = THREE.RepeatWrapping;
-	t.anisotropy = 8;
-	return t;
 }
-/** Nan cói đan, gần trắng để nhuộm màu dự án bằng màu đỉnh. */
+/** Thảm dệt trơn, gần trắng để nhuộm màu dự án bằng màu đỉnh. */
 export function weaveTexture(): THREE.CanvasTexture {
-	const t = picture(128, 128, c => {
-		c.fillStyle = "#fff"; c.fillRect(0, 0, 128, 128);
+	return tiled(64, 64, c => {
 		const rnd = dice(4);
-		for (let y = 0; y < 128; y += 8) { c.fillStyle = `rgb(120 80 40 / ${0.04 + rnd() * 0.12})`; c.fillRect(0, y, 128, 8); c.fillStyle = "rgb(110 70 40 / .3)"; c.fillRect(0, y, 128, 1.5); for (let x = (y / 8) % 2 ? 0 : 16; x < 128; x += 32) c.fillRect(x, y, 2.5, 8); }
+		c.fillStyle = "#fff"; c.fillRect(0, 0, 64, 64);
+		for (let y = 0; y < 64; y += 4) for (let x = 0; x < 64; x += 4) { c.fillStyle = `rgb(60 45 40 / ${0.04 + rnd() * 0.14})`; c.fillRect(x, y, (x + y) % 8 ? 4 : 2, (x + y) % 8 ? 2 : 4); }
 	});
-	t.wrapS = t.wrapT = THREE.RepeatWrapping;
-	t.anisotropy = 8;
-	return t;
 }
-/** Phố nhà mái ngói sau cửa sổ. Kênh đỏ: khối nhà, lục: ô cửa sáng đèn, lam: sao. Nửa dưới ảnh là mây. */
-export function skyline(): THREE.CanvasTexture {
-	const t = picture(1024, 512, c => {
-		const rnd = dice(17);
-		c.fillStyle = "#000"; c.fillRect(0, 0, 1024, 512);
-		for (let i = 0; i < 150; i++) disc(c, rnd() * 1024, rnd() * 170, rnd() < 0.15 ? 2.6 : 1.5, `rgb(0 0 ${120 + rnd() * 135})`);
-		for (const [red, base, vary, wide] of [[110, 58, 44, 60], [255, 26, 42, 74]]) for (let x = 0; x < 1024; x += wide * 0.9) {
-			const h = base + rnd() * vary, w = Math.min(1024 - x, wide * (0.7 + rnd() * 0.5)), y = 256 - h;
-			c.fillStyle = `rgb(${red} 0 0)`; c.fillRect(x, y, w, h);
-			c.beginPath(); c.moveTo(x - 4, y + 1); c.lineTo(x + w * 0.2, y - 15); c.lineTo(x + w * 0.8, y - 15); c.lineTo(x + w + 4, y + 1); c.fill(); // mái ngói dốc
-			for (let j = y + 8; j < 250; j += 13) for (let i = x + 6; i < x + w - 8; i += 12) if (rnd() < 0.42) { c.fillStyle = `rgb(${red} ${140 + rnd() * 115} 0)`; c.fillRect(i, j, 5, 7); }
+/** Nền sân trong, đúng 9 x 6,4 đơn vị: tấm bê tông khổ lớn, mạch cỏ, dải sỏi quanh hồ. */
+export function yardTexture(): THREE.CanvasTexture {
+	const K = 71, t = still(picture(YARD.w * K, Math.round(YARD.d * K), c => {
+		const rnd = dice(31);
+		c.scale(K, K);
+		c.fillStyle = "#7d9660"; c.fillRect(0, 0, YARD.w, YARD.d);
+		for (let i = 0; i < 2600; i++) { c.fillStyle = ["#8fab6c", "#6b8751", "#a0b97b"][i % 3]; c.fillRect(rnd() * YARD.w, rnd() * YARD.d, 0.025, 0.05); }
+		const SX = 1.125, SY = 1.28 / 2;
+		for (let j = 0; j < YARD.d / SY; j++) for (let i = -1; i < YARD.w / SX; i++) {
+			const x = i * SX + (j % 2) * SX * 0.5 + 0.03, y = j * SY + 0.03, l = 77 + rnd() * 5;
+			round(c, x, y, SX - 0.06, SY - 0.06, 0.02, `hsl(${36 + rnd() * 8} 9% ${l}%)`);
+			for (let k = 0; k < 9; k++) disc(c, x + rnd() * (SX - 0.1), y + rnd() * (SY - 0.1), 0.008 + rnd() * 0.012, "rgb(90 85 78 / .16)");
 		}
-		for (let i = 0; i < 9; i++) {
-			const x = rnd() * 1024, y = 300 + rnd() * 120, s = 22 + rnd() * 22;
-			for (const o of [-1024, 0, 1024]) for (let k = 0; k < 6; k++) disc(c, x + o + (k - 2.5) * s * 0.75, y - Math.sin((k / 5) * Math.PI) * s * 0.5, s * (0.5 + 0.35 * Math.sin((k / 5) * Math.PI)), "rgb(255 0 0)");
+		const { x, z, w, d } = POND;
+		round(c, x - w / 2 - 0.24, z - d / 2 - 0.24, w + 0.48, d + 0.48, 0.04, "#76726a");
+		for (let i = 0; i < 1500; i++) {
+			c.fillStyle = ["#d3cec2", "#aba698", "#e6e2d6", "#94918a", "#c9b496"][i % 5];
+			c.beginPath(); c.ellipse(x + (rnd() - 0.5) * (w + 0.42), z + (rnd() - 0.5) * (d + 0.42), 0.035 + rnd() * 0.02, 0.024 + rnd() * 0.015, rnd() * 3, 0, 7); c.fill();
 		}
-	});
-	t.wrapS = THREE.RepeatWrapping;
-	t.colorSpace = THREE.NoColorSpace;
+	}));
+	t.anisotropy = 8;
 	return t;
 }
 
@@ -128,197 +129,127 @@ export interface Art { map: THREE.CanvasTexture; uv(name: string): number[] }
 export function makeArt(): Art {
 	const spots = new Map<string, number[]>();
 	let x = 0, y = 0, tall = 0;
-	const map = picture(1024, 1024, c => {
-		const put = (name: string, w: number, h: number, draw: () => void) => {
-			if (x + w > 1024) { x = 0; y += tall + 4; tall = 0; }
-			c.save(); c.translate(x, y); c.beginPath(); c.rect(0, 0, w, h); c.clip();
+	const S = 512, map = still(picture(S, S, c => {
+		/** Vẽ theo cỡ `w` x `h` cho dễ, thu nhỏ `k` lần vào tấm chung. */
+		const put = (name: string, w: number, h: number, k: number, draw: () => void) => {
+			const pw = Math.round(w * k), ph = Math.round(h * k);
+			if (x + pw > S) { x = 0; y += tall + 4; tall = 0; }
+			c.save(); c.translate(x, y); c.beginPath(); c.rect(0, 0, pw, ph); c.clip(); c.scale(k, k);
 			c.textAlign = "center"; c.textBaseline = "middle";
 			draw();
 			c.restore();
-			spots.set(name, [(x + 1) / 1024, 1 - (y + h - 1) / 1024, (x + w - 1) / 1024, 1 - (y + 1) / 1024]);
-			x += w + 4; tall = Math.max(tall, h);
+			spots.set(name, [(x + 0.5) / S, 1 - (y + ph - 0.5) / S, (x + pw - 0.5) / S, 1 - (y + 0.5) / S]);
+			x += pw + 4; tall = Math.max(tall, ph);
 		};
-		put("clock", 256, 256, () => {
-			disc(c, 128, 128, 128, C.woodDark); disc(c, 128, 128, 112, "#fffaf0");
-			c.fillStyle = C.ink; c.font = font(34);
-			for (let i = 1; i <= 12; i++) { const a = (i / 6) * Math.PI; c.fillText(String(i), 128 + Math.sin(a) * 85, 130 - Math.cos(a) * 85); }
-			for (let i = 0; i < 60; i++) { c.save(); c.translate(128, 128); c.rotate((i / 30) * Math.PI); c.fillStyle = i % 5 ? "#c9b8a5" : C.clay; c.fillRect(-1.5, -110, i % 5 ? 2 : 5, i % 5 ? 5 : 9); c.restore(); }
+		// Biển hiệu nền sẫm: đo chữ trước rồi mới đặt, cả cụm nằm giữa lòng biển.
+		put("office", 640, 152, 0.68, () => {
+			c.fillStyle = C.black; c.fillRect(0, 0, 640, 152);
+			c.font = font(74); const wide = c.measureText("Claude Office").width, left = (640 - wide - 112) / 2;
+			spark(c, left + 44, 76, 44, C.clay); c.textAlign = "left"; c.fillStyle = "#fff3e2"; c.fillText("Claude Office", left + 112, 79);
 		});
-		const path = (fill: string | null, line: string | null, w: number, d: string) => { const p = new Path2D(d); if (fill) { c.fillStyle = fill; c.fill(p); } if (line) { c.strokeStyle = line; c.lineWidth = w; c.lineCap = c.lineJoin = "round"; c.stroke(p); } };
-		const sheet = (w: number, h: number, edge: string) => { c.fillStyle = C.paper; c.fillRect(0, 0, w, h); c.strokeStyle = edge; c.lineWidth = 6; c.strokeRect(11, 11, w - 22, h - 22); };
-		// Cá chép ngậm bông spark, vẽ theo lối nét đậm màu phẳng của tranh dân gian.
-		put("carp", 288, 400, () => {
-			sheet(288, 400, C.red);
-			const P = [[92, 122], [262, 82], [262, 262], [150, 292]], at = (t: number) => { const u = 1 - t, k = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]; return [0, 1].map(j => P.reduce((s, p, i) => s + p[j] * k[i], 0)); };
-			const side = (t: number, s: number) => { const [x, y] = at(t), [p, q] = at(t + 0.01), l = Math.hypot(p - x, q - y), w = s * (10 + 42 * Math.sin(Math.PI * Math.min(1, t * 0.8 + 0.2)) ** 0.8); return [x - ((q - y) / l) * w, y + ((p - x) / l) * w]; };
-			const T = Array.from({ length: 21 }, (_, i) => i / 20), body = () => { c.beginPath(); T.forEach(t => c.lineTo(...(side(t, 1) as [number, number]))); [...T].reverse().forEach(t => c.lineTo(...(side(t, -1) as [number, number]))); c.quadraticCurveTo(66, 104, ...(side(0, 1) as [number, number])); c.closePath(); };
-			for (const [x, y, r] of [[46, 348, 40], [118, 356, 46], [196, 352, 42], [258, 346, 36]]) for (const [k, col] of [[1, C.indigo], [0.74, "#8fc7e0"], [0.48, C.paper], [0.24, C.indigo]] as [number, string][]) disc(c, x, y + 14, r * k, col);
-			c.fillStyle = C.indigo; c.fillRect(14, 372, 260, 14);
-			path(C.red, C.ink, 5, "M160 288C120 262 78 258 50 232C52 268 66 290 92 300C66 306 48 322 44 346C84 340 128 326 160 296Z"); // đuôi
-			path(C.mustard, C.ink, 5, "M176 74C196 40 236 42 262 70C262 98 254 118 246 132Z"); path(C.mustard, C.ink, 5, "M150 172C132 190 124 212 130 236C150 230 166 214 176 196Z"); // vây
-			body(); c.fillStyle = C.coral; c.fill();
-			c.save(); body(); c.clip(); // vảy
-			for (let t = 0.98; t > 0.2; t -= 0.075) for (let k = -3; k <= 3; k++) { const [x, y] = at(t), [p, q] = side(t, 1), r = 14; disc(c, x + ((p - x) * (k + (Math.round(t / 0.075) % 2) / 2)) / 3, y + ((q - y) * (k + (Math.round(t / 0.075) % 2) / 2)) / 3, r, C.red); c.strokeStyle = C.paper; c.lineWidth = 3; c.stroke(); }
-			c.restore();
-			body(); c.strokeStyle = C.ink; c.lineWidth = 5; c.lineJoin = "round"; c.stroke();
-			path(C.mustard, C.ink, 5, "M126 76C150 88 160 128 138 160C116 164 90 156 76 138C66 120 74 98 96 84C106 78 116 76 126 76Z"); // đầu
-			disc(c, 108, 110, 13, "#fff"); disc(c, 106, 111, 7, C.ink); path(null, C.ink, 4, "M74 134C60 138 52 150 54 164M82 146C72 154 70 166 76 176");
-			spark(c, 52, 104, 32, C.clay);
-			for (const [x, y] of [[230, 316], [36, 214]]) { disc(c, x, y, 6, C.teal); disc(c, x + 14, y - 12, 4, C.teal); }
+		put("clock", 256, 256, 0.5, () => {
+			disc(c, 128, 128, 127, "#fbfaf6");
+			for (let i = 0; i < 60; i++) { c.save(); c.translate(128, 128); c.rotate((i / 30) * Math.PI); c.fillStyle = i % 15 ? (i % 5 ? "#c9c4bb" : C.ink) : C.clay; c.fillRect(i % 5 ? -1.5 : -3, -112, i % 5 ? 3 : 6, i % 5 ? 8 : 22); c.restore(); }
 		});
-		put("menu", 224, 300, () => {
-			c.fillStyle = "#35423d"; c.fillRect(0, 0, 224, 300);
-			c.fillStyle = "#ffe6b0"; c.font = font(34); c.fillText("Hôm nay có", 112, 42); c.fillRect(30, 68, 164, 3);
-			c.fillStyle = "#fffaf0"; c.font = font(29, 500);
-			["Cà phê sữa", "Trà đào", "Bánh mì", "Chè đậu"].forEach((s, i) => c.fillText(s, 112, 102 + i * 41));
-			c.strokeStyle = "#f2a285"; c.lineWidth = 4; c.beginPath(); c.arc(112, 262, 15, 0, Math.PI); c.closePath(); c.stroke(); c.beginPath(); c.arc(131, 268, 6, -1.5, 1.5); c.stroke();
+		put("menu", 224, 300, 0.54, () => {
+			c.fillStyle = "#26282d"; c.fillRect(0, 0, 224, 300);
+			spark(c, 36, 40, 17, C.clay); c.fillStyle = "#ffe6b0"; c.font = font(34); c.textAlign = "left"; c.fillText("Hôm nay", 62, 43); c.fillRect(20, 74, 184, 3);
+			c.font = font(28, 500);
+			["Cà phê sữa", "Bạc xỉu", "Trà đào", "Matcha", "Trà sữa"].forEach((s, i) => { c.fillStyle = "#fffaf0"; c.fillText(s, 20, 106 + i * 39); disc(c, 198, 104 + i * 39, 7, ["#8a5a3c", "#d9b38c", "#ef9f5a", "#9dbb6a", "#c99a78"][i]); });
 		});
-		put("cat", 200, 240, () => {
-			sheet(200, 240, C.teal);
-			path(null, C.ink, 25, "M138 196C184 196 180 140 158 118"); path(null, C.mustard, 16, "M138 196C184 196 180 140 158 118"); // đuôi
-			path(C.mustard, C.ink, 5, "M56 212C44 160 66 120 100 120C134 120 156 160 144 212Z"); path(C.paper, null, 0, "M80 209C76 170 84 142 100 142C116 142 124 170 120 209Z");
-			path(C.mustard, C.ink, 5, "M50 88L46 34L78 52C92 46 108 46 122 52L154 34L150 88C152 122 128 138 100 138C72 138 48 122 50 88Z");
-			path(null, C.red, 6, "M100 52V68M84 55L87 69M116 55L113 69M58 160L70 164M56 178L69 180M142 160L130 164M144 178L131 180");
-			for (const x of [78, 122]) { disc(c, x, 90, 14, "#fff"); disc(c, x, 91, 8, C.ink); disc(c, x + 3, 88, 3, "#fff"); }
-			path(C.red, C.ink, 3, "M93 104H107L100 112Z"); path(null, C.ink, 4, "M100 112C98 122 88 122 85 116M100 112C102 122 112 122 115 116M56 104L30 99M56 112L32 116M144 104L170 99M144 112L168 116");
-			path(C.red, C.ink, 4, "M66 131C84 146 116 146 134 131L130 146C112 156 88 156 70 146Z"); disc(c, 100, 153, 9, C.mustard); path(null, C.ink, 3, "M91 153A9 9 0 1 0 109 153A9 9 0 1 0 91 153");
-			path(null, C.ink, 5, "M34 214H166");
+		// Áp phích thành phố: toà nhà, tàu trên cao, mặt trời
+		put("city", 250, 340, 0.6, () => {
+			const g = c.createLinearGradient(0, 0, 0, 250); g.addColorStop(0, "#f7b58c"); g.addColorStop(1, "#fbe9cf"); c.fillStyle = g; c.fillRect(0, 0, 250, 340);
+			disc(c, 172, 104, 42, "#fff6e4");
+			for (const [x, w, top, k] of [[8, 38, 150, 0], [52, 30, 96, 1], [88, 44, 168, 0], [138, 26, 60, 1], [170, 40, 140, 0], [216, 30, 112, 1]]) { c.fillStyle = k ? C.forest : "#7fa9a4"; c.fillRect(x, top, w, 260 - top); c.fillStyle = "rgb(255 243 214 / .75)"; for (let yy = top + 12; yy < 236; yy += 15) for (let xx = x + 6; xx < x + w - 5; xx += 10) if ((xx * 7 + yy * 3) % 5 < 3) c.fillRect(xx, yy, 5, 7); }
+			c.fillStyle = "#e9e3d8"; c.fillRect(0, 236, 250, 9); for (const x of [26, 98, 170, 238]) c.fillRect(x - 5, 244, 10, 34);
+			round(c, 34, 213, 150, 24, 9, C.clay); c.fillStyle = "#fff3e2"; for (let i = 0; i < 6; i++) c.fillRect(46 + i * 21, 218, 15, 9);
+			c.fillStyle = C.leafDark; c.fillRect(0, 276, 250, 64); for (let i = 0; i < 9; i++) disc(c, i * 32, 276, 17 + (i % 3) * 5, i % 2 ? C.leaf : C.leafDark);
+			c.fillStyle = "#fff3e2"; c.font = font(27); c.fillText("Sài Gòn", 125, 316);
 		});
-		put("rooster", 220, 290, () => {
-			sheet(220, 290, C.red);
-			for (const [d, col] of [["M136 168C196 168 202 96 164 60C184 104 160 132 128 136Z", C.indigo], ["M130 160C172 146 176 90 136 54C152 96 138 124 116 134Z", C.red], ["M124 150C146 132 142 92 112 74C124 104 116 124 106 136Z", C.teal]]) path(col, C.ink, 5, d); // lông đuôi
-			path(null, C.ink, 7, "M94 222V252M94 252L78 260M94 252L108 260M116 220V252M116 252L102 260M116 252L132 260"); path(null, C.mustard, 3, "M94 222V250M116 220V250");
-			path(C.mustard, C.ink, 5, "M56 104C50 150 58 214 106 224C150 224 162 180 134 150C112 152 96 134 92 102Z");
-			path(C.red, C.ink, 5, "M84 162C98 150 128 158 134 184C116 204 92 198 84 162Z"); path(null, C.paper, 4, "M96 170C106 168 116 174 120 184M94 180C102 180 108 186 110 192");
-			path(C.red, C.ink, 5, "M58 72C48 54 58 46 66 54C68 40 80 40 82 54C92 46 100 56 92 74Z"); // mào
-			path(C.coral, C.ink, 5, "M52 92C50 70 96 66 96 92C98 112 88 124 76 124C62 124 52 112 52 92Z"); path(C.mustard, C.ink, 4, "M54 86L32 96L54 104Z"); path(C.red, C.ink, 4, "M56 106C48 122 58 132 66 122C68 116 66 108 62 106Z");
-			disc(c, 72, 90, 9, "#fff"); disc(c, 71, 91, 5, C.ink);
-			path(null, C.ink, 5, "M36 262H184"); path(null, C.leafDark, 6, "M160 260C160 240 170 230 180 226M160 256C154 242 148 238 142 238");
-			spark(c, 44, 40, 18, C.clay);
+		put("calm", 200, 240, 0.58, () => {
+			c.fillStyle = "#efe6d6"; c.fillRect(0, 0, 200, 240);
+			disc(c, 100, 92, 58, C.clay); c.fillStyle = C.forest; c.beginPath(); c.arc(100, 92, 58, 0, Math.PI); c.fill(); disc(c, 100, 92, 24, "#efe6d6");
+			c.fillStyle = C.mustard; c.fillRect(42, 160, 116, 7);
+			c.fillStyle = C.ink; c.font = font(25); c.fillText("Chậm mà chắc", 100, 199);
 		});
-		put("street", 250, 340, () => {
-			const g = c.createLinearGradient(0, 0, 0, 220); g.addColorStop(0, C.coral); g.addColorStop(1, C.paper); c.fillStyle = g; c.fillRect(0, 0, 250, 340);
-			disc(c, 188, 52, 24, C.cream);
-			for (const [x, w, y, wall, two] of [[-6, 88, 122, C.ochre, 1], [78, 94, 96, C.cream, 1], [168, 90, 134, C.mustard, 0]] as [number, number, number, string, number][]) {
-				c.fillStyle = wall; c.fillRect(x, y, w, 246 - y);
-				path(C.tile, C.ink, 4, `M${x - 6} ${y + 6}L${x + 12} ${y - 24}H${x + w - 12}L${x + w + 6} ${y + 6}Z`);
-				if (two) { for (const k of [0.27, 0.73]) { round(c, x + w * k - 13, y + 20, 26, 34, 2, C.teal); c.fillStyle = C.ink; c.fillRect(x + w * k - 1.5, y + 20, 3, 34); } path(C.tile, C.ink, 4, `M${x - 4} ${y + 76}L${x + 5} ${y + 62}H${x + w - 5}L${x + w + 4} ${y + 76}Z`); }
-				round(c, x + w / 2 - 25, 246 - (two ? 66 : 74), 50, 74, 2, C.woodDark); c.fillStyle = "#ffd98a"; c.fillRect(x + w / 2 - 18, 246 - 58, 15, 58); c.fillRect(x + w / 2 + 3, 246 - 58, 15, 58);
-			}
-			path(null, C.ink, 2.5, "M0 150Q62 184 125 150T250 150");
-			[C.red, C.mustard, C.teal, C.rose, C.plum, C.red].forEach((col, i) => { const x = 20 + i * 42, y = 168 + (i % 3 === 1 ? 2 : -4); c.fillStyle = col; c.beginPath(); c.ellipse(x, y, 11, 9, 0, 0, 7); c.fill(); c.fillRect(x - 1.5, y + 8, 3, 9); });
-			c.fillStyle = C.teal; c.fillRect(0, 246, 250, 94); c.fillStyle = "#8fc3bd"; for (let i = 0; i < 9; i++) c.fillRect((i * 67) % 210, 256 + i * 9, 34 + ((i * 23) % 30), 3);
-			c.fillStyle = C.cream; c.fillRect(0, 240, 250, 8);
-			path(C.woodDark, C.ink, 4, "M52 288C84 306 146 306 182 286L166 316H72Z"); path(C.bamboo, C.ink, 4, "M88 294C90 266 142 266 146 294Z");
-			path(C.bamboo, C.ink, 3, "M160 268L172 254L184 268Z"); path(C.indigo, C.ink, 3, "M164 270H180L182 292H162Z");
+		put("mat", 340, 220, 0.55, () => { c.fillStyle = "#4a4b52"; c.fillRect(0, 0, 340, 220); c.strokeStyle = "#8a8b92"; c.lineWidth = 6; c.strokeRect(14, 14, 312, 192); c.fillStyle = "#fbeede"; c.font = font(58); c.fillText("Xin chào!", 170, 98); spark(c, 170, 162, 22, C.clay); });
+		put("chess", 230, 256, 0.7, () => {
+			c.fillStyle = "#ecd2a6"; c.fillRect(0, 0, 230, 256);
+			c.strokeStyle = "#5f4a3a"; c.lineWidth = 2.4;
+			const X = (j: number) => 19 + j * 24, Y = (i: number) => 20 + i * 24, l = (a: number, b: number, d: number, e: number) => { c.beginPath(); c.moveTo(X(a), Y(b)); c.lineTo(X(d), Y(e)); c.stroke(); };
+			for (let i = 0; i < 10; i++) l(0, i, 8, i);
+			for (let j = 0; j < 9; j++) { l(j, 0, j, 4); l(j, 5, j, 9); }
+			l(0, 4, 0, 5); l(8, 4, 8, 5);
+			for (const i of [0, 7]) { l(3, i, 5, i + 2); l(5, i, 3, i + 2); }
+			c.lineWidth = 4; c.strokeRect(X(0) - 7, Y(0) - 7, 206, 230);
 		});
-		put("mat", 340, 220, () => { round(c, 0, 0, 340, 220, 0, "#8a5a44"); c.strokeStyle = "#e9c79a"; c.lineWidth = 8; c.strokeRect(16, 16, 308, 188); c.fillStyle = "#fbe9cd"; c.font = font(56); c.fillText("Xin chào!", 170, 96); disc(c, 138, 160, 9, C.coral); disc(c, 170, 160, 9, C.mustard); disc(c, 202, 160, 9, C.leaf); });
-		// Biển gỗ sơn: đo chữ trước rồi mới chia chỗ, cả cụm nằm giữa lòng biển.
-		const board = (w: number, h: number, text: string, px: number, back: string, icon: number) => {
-			c.fillStyle = back; c.fillRect(0, 0, w, h);
-			c.strokeStyle = C.mustard; c.lineWidth = 5; c.beginPath(); c.roundRect(12, 12, w - 24, h - 24, 14); c.stroke();
-			c.lineWidth = 2; c.beginPath(); c.roundRect(20, 20, w - 40, h - 40, 9); c.stroke();
-			const gap = icon ? icon * 0.5 : 0, room = w - 88 - icon * 2 - gap;
-			c.font = font(px); const wide = Math.min(room, c.measureText(text).width), left = (w - (icon * 2 + gap + wide)) / 2;
-			if (icon) { disc(c, left + icon, h / 2, icon, C.cream); spark(c, left + icon, h / 2, icon * 0.78, C.clay); }
-			c.textAlign = "left"; c.fillStyle = "#ffe9bd"; fit(c, text, left + icon * 2 + gap, h / 2 + px * 0.04, room, px, 20);
-		};
-		for (const [name, text] of [["verse0", "Mã chạy tốt trăm việc suôn sẻ"], ["verse1", "Lỗi bay xa bốn mùa an nhàn"]]) put(name, 84, 400, () => {
-			c.fillStyle = C.red; c.fillRect(0, 0, 84, 400); c.strokeStyle = C.mustard; c.lineWidth = 3; c.strokeRect(6, 6, 72, 388);
-			spark(c, 42, 30, 15, C.mustard); c.fillStyle = "#ffe08a"; c.font = font(100); const words = text.split(" "), px = Math.min(30, 6500 / Math.max(...words.map(w => c.measureText(w).width))); c.font = font(px); words.forEach((w, i) => c.fillText(w, 42, 76 + i * 49));
-		});
-		put("meeting", 352, 90, () => board(352, 90, "Phòng họp", 45, C.woodDark, 0));
-		put("office", 656, 156, () => board(656, 156, "Claude Office", 74, C.red, 49));
-	});
+	}));
 	return { map, uv: n => spots.get(n)! };
 }
 
 // --- Bảng viết lại được ------------------------------------------------------------------------------------------------
 export interface Slate { map: THREE.CanvasTexture; draw(paint: (c: Ctx) => void): void }
+/** Khung vẽ chỉ có mặt trong lúc vẽ, nạp xong thì trả bộ nhớ (xem `still`). */
 export function makeSlate(w: number, h: number): Slate {
-	const map = picture(w, h, () => {}), c = (map.image as HTMLCanvasElement).getContext("2d")!;
-	return { map, draw(paint) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h); c.save(); paint(c); c.restore(); map.needsUpdate = true; } };
+	const map = still(picture(w, h, () => {})), canvas = map.image as HTMLCanvasElement, c = canvas.getContext("2d")!;
+	return { map, draw(paint) { canvas.width = w; canvas.height = h; paint(c); map.needsUpdate = true; } };
 }
 
+export const STATS = { w: 640, h: 350 };
 export function paintStats(c: Ctx, s: { done: string; hours: string; best: string }) {
-	c.fillStyle = "#3a3344"; c.fillRect(0, 0, 1024, 560);
+	c.scale(STATS.w / 1024, STATS.w / 1024);
+	c.fillStyle = "#202228"; c.fillRect(0, 0, 1024, 560);
 	c.textBaseline = "middle";
-	c.fillStyle = "#ffd68a"; c.font = font(84); c.fillText("Hôm nay", 56, 82);
-	for (let i = 0; i < 5; i++) disc(c, 790 + i * 42, 84, 13, [C.coral, C.mustard, C.leaf, C.teal, C.rose][i]);
+	spark(c, 84, 82, 40, C.clay);
+	c.fillStyle = "#fff3e2"; c.font = font(80); c.fillText("Hôm nay", 150, 86);
 	([["Việc xong", s.done, C.good], ["Giờ làm", s.hours, "#8fd0ec"], ["Chăm nhất", s.best, C.coral]] as const).forEach(([k, v, col], i) => {
 		const y = 214 + i * 130;
-		round(c, 36, y - 56, 952, 112, 26, "#4b4358");
-		round(c, 36, y - 56, 18, 112, 9, col);
-		c.textAlign = "left"; c.fillStyle = "#e6dbe6"; c.font = font(50, 500); c.fillText(k, 84, y + 4);
+		round(c, 36, y - 56, 952, 112, 20, "#2f323a");
+		round(c, 36, y - 56, 14, 112, 7, col);
+		c.textAlign = "left"; c.fillStyle = "#c9ccd3"; c.font = font(50, 500); c.fillText(k, 84, y + 4);
 		c.textAlign = "right"; c.fillStyle = "#fffaf0"; fit(c, v, 958, y + 4, 560, 64, 38);
 	});
-	c.textAlign = "left";
 }
 
-export const BOARD = { w: 1024, h: 500 };
-export function paintBoard(c: Ctx) {
-	c.fillStyle = "#fffdf8"; c.fillRect(0, 0, BOARD.w, BOARD.h);
-	c.textBaseline = "middle"; c.lineCap = c.lineJoin = "round";
-	// Hình vẽ nguệch ngoạc
-	const pen = (col: string, w = 6) => { c.strokeStyle = col; c.lineWidth = w; };
-	const line = (...p: number[]) => { c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.stroke(); };
-	const ring = (x: number, y: number, r: number, a = 0, b = 6.4) => { c.beginPath(); c.arc(x, y, r, a, b); c.stroke(); };
-	c.fillStyle = "#4b7fb8"; c.font = font(46); c.fillText("Ý tưởng tuần này", 40, 50); pen("#4b7fb8", 5); line(40, 84, 150, 80, 280, 86, 420, 80);
-	pen(C.ink); line(58, 140, 58, 330, 340, 330);
-	[80, 122, 100, 158].forEach((h, i) => { c.fillStyle = [C.coral, C.mustard, C.teal, C.leaf][i]; c.globalAlpha = 0.8; c.fillRect(82 + i * 62, 326 - h, 42, h); c.globalAlpha = 1; });
-	pen(C.bad, 7); line(80, 262, 150, 214, 214, 230, 316, 144); line(286, 142, 318, 142, 314, 174);
-	pen(C.mustard, 8); ring(478, 190, 46, 2.3, 7.1); line(458, 236, 498, 236); line(462, 252, 494, 252); for (let i = 0; i < 7; i++) { const a = -Math.PI + (i / 6) * Math.PI; line(478 + Math.cos(a) * 64, 186 + Math.sin(a) * 64, 478 + Math.cos(a) * 84, 186 + Math.sin(a) * 84); }
-	pen("#8a6bb8", 6); line(590, 190, 672, 190); line(650, 170, 674, 190, 650, 210);
-	pen(C.teal, 7); c.strokeRect(712, 130, 120, 84); line(772, 214, 772, 244); line(738, 246, 806, 246); pen(C.teal, 5); line(732, 156, 790, 156); line(732, 176, 812, 176); line(732, 194, 764, 194);
-	pen("#8a6bb8", 6); line(772, 262, 772, 316); line(752, 298, 772, 320, 792, 298);
-	pen(C.bad, 7); c.beginPath(); c.moveTo(772, 420); c.bezierCurveTo(690, 366, 726, 316, 772, 356); c.bezierCurveTo(818, 316, 854, 366, 772, 420); c.stroke();
-	pen(C.leaf, 6); ring(930, 120, 40); for (const a of [0, 1.05, 2.1, 3.14, 4.2, 5.25]) line(930 + Math.cos(a) * 54, 120 + Math.sin(a) * 54, 930 + Math.cos(a) * 74, 120 + Math.sin(a) * 74); c.fillStyle = C.leaf; disc(c, 916, 112, 5, C.leaf); disc(c, 944, 112, 5, C.leaf); ring(930, 122, 18, 0.4, 2.7);
-	pen("#e07b3c", 6); // mèo
-	line(400, 420, 400, 340, 426, 362, 470, 362, 496, 340, 496, 420); ring(448, 420, 48, 0, Math.PI); disc(c, 430, 396, 6, "#e07b3c"); disc(c, 466, 396, 6, "#e07b3c"); ring(441, 414, 7, 0.2, 2.9); ring(455, 414, 7, 0.2, 2.9); line(366, 404, 390, 408); line(366, 424, 390, 420); line(506, 408, 530, 404); line(506, 420, 530, 424);
-	c.fillStyle = C.ink; c.font = font(32, 500); c.fillText("nhớ cho mèo ăn", 560, 456);
-	c.fillStyle = C.clay; c.font = font(34); c.fillText("7 + 7 = 14", 78, 392); pen(C.good, 7); line(268, 390, 284, 406, 316, 372);
-	c.fillStyle = "#4b7fb8"; c.font = font(30, 500); c.fillText("Thứ sáu ăn chè", 78, 446);
-	c.fillStyle = "#ffe08a"; c.fillRect(882, 250, 108, 100); c.fillStyle = "#ffb9a8"; c.fillRect(896, 368, 108, 100); c.fillStyle = C.ink; c.font = font(24); c.fillText("Làm từ", 896, 286); c.fillText("từ thôi", 896, 316); c.fillText("Giỏi", 924, 404); c.fillText("quá!", 924, 434);
-}
-
-/** Lịch bloc: tờ của đúng ngày `d`, chủ nhật in đỏ. */
-export const PAGE = { w: 256, h: 340 };
+/** Lịch treo tường: tờ của đúng ngày `d`, chủ nhật in đỏ. */
+export const PAGE = { w: 128, h: 170 };
 export function paintDay(c: Ctx, d: Date) {
 	const sun = d.getDay() === 0;
-	c.fillStyle = C.cream; c.fillRect(0, 0, PAGE.w, PAGE.h); c.fillStyle = C.red; c.fillRect(0, 0, PAGE.w, 82);
+	c.scale(0.5, 0.5);
+	c.fillStyle = "#fbfaf6"; c.fillRect(0, 0, 256, 340); c.fillStyle = C.clay; c.fillRect(0, 0, 256, 82);
 	c.textAlign = "center"; c.textBaseline = "middle";
-	c.fillStyle = "#ffe9bd"; c.font = font(42); c.fillText(`Tháng ${d.getMonth() + 1}`, 128, 32); c.font = font(24, 500); c.fillText(String(d.getFullYear()), 128, 65);
-	c.fillStyle = sun ? C.red : C.ink; c.font = font(158); c.fillText(String(d.getDate()), 128, 188);
-	c.fillStyle = sun ? C.red : C.leafDark; c.font = font(44); c.fillText(["Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy"][d.getDay()], 128, 302);
+	c.fillStyle = "#fff3e2"; c.font = font(42); c.fillText(`Tháng ${d.getMonth() + 1}`, 128, 32); c.font = font(24, 500); c.fillText(String(d.getFullYear()), 128, 65);
+	c.fillStyle = sun ? C.bad : C.ink; c.font = font(158); c.fillText(String(d.getDate()), 128, 188);
+	c.font = font(44); c.fillText(["Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy"][d.getDay()], 128, 302);
 }
 
 /** Bảng tên các khu: một ảnh cho mọi khu, mỗi khu một ô. */
 export function makePlates() {
-	const slate = makeSlate(1024, 1024);
+	const slate = makeSlate(1024, 512);
 	slate.map.anisotropy = 8;
+	let last = "", uv: number[][] = [];
 	return {
 		map: slate.map,
 		/** Trả về toạ độ ảnh của từng tên. */
 		draw(names: string[]): number[][] {
-			const rows = Math.max(8, Math.ceil(names.length / 2)), h = 1024 / rows, k = h / 128;
+			if (last === (last = names.join("\n"))) return uv; // vẫn những tên đó thì khỏi vẽ và nạp lại ảnh
+			const rows = Math.max(4, Math.ceil(names.length / 2)), h = 512 / rows, k = h / 128;
 			slate.draw(c => {
 				c.textAlign = "center"; c.textBaseline = "middle";
 				names.forEach((n, i) => {
 					c.setTransform(1, 0, 0, k, (i % 2) * 512, Math.floor(i / 2) * h);
 					c.fillStyle = projectColor(n); c.fillRect(0, 0, 512, 128);
 					c.fillStyle = "rgb(50 25 45 / .2)"; c.fillRect(0, 0, 512, 128); // nền sậm hơn cho chữ trắng nổi
-					c.strokeStyle = "rgb(255 255 255 / .55)"; c.lineWidth = 5; c.beginPath(); c.roundRect(10, 10, 492, 108, 16); c.stroke();
-					c.shadowColor = "rgb(40 20 30 / .55)"; c.shadowBlur = 5; c.shadowOffsetY = 3;
 					c.fillStyle = "#ffffff";
 					// Tên dài thì ngắt thành hai dòng ở chỗ gạch nối hay dấu cách gần giữa nhất.
 					c.font = font(48);
 					const cuts = [...n.matchAll(/[-_ .]/g)].map(m => m.index + 1).sort((a, b) => Math.abs(a - n.length / 2) - Math.abs(b - n.length / 2));
 					if (c.measureText(n).width <= 464 || !cuts.length) fit(c, n, 256, 68, 464, 78, 44);
 					else { fit(c, n.slice(0, cuts[0]).trim(), 256, 41, 464, 48, 32); fit(c, n.slice(cuts[0]).trim(), 256, 92, 464, 48, 32); }
-					c.shadowColor = "transparent";
 				});
 			});
-			return names.map((_, i) => [((i % 2) * 512 + 2) / 1024, 1 - (Math.floor(i / 2) * h + h - 2) / 1024, ((i % 2) * 512 + 510) / 1024, 1 - (Math.floor(i / 2) * h + 2) / 1024]);
+			return uv = names.map((_, i) => [((i % 2) * 512 + 2) / 1024, 1 - (Math.floor(i / 2) * h + h - 2) / 512, ((i % 2) * 512 + 510) / 1024, 1 - (Math.floor(i / 2) * h + 2) / 512]);
 		},
 	};
 }

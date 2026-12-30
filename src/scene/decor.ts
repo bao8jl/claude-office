@@ -1,96 +1,47 @@
-// Đồ trang trí nhà phố Việt có Claude ở: đèn lồng, mẹt tre gắn bông spark, nón lá, quạt nan, cành đào, đồng hồ quả lắc, mái ngói, cửa chớp.
+// Đồ trang trí văn phòng: đèn thả, dây đèn sân trong, ray đèn, bông spark phát sáng, bảng trắng, máy lạnh, đồng hồ, cửa kính.
 import * as THREE from "three";
 import { DOOR } from "../sim/layout.ts";
-import { Bag, dice, ROUND, sparkShape, tone, type Out } from "./furniture.ts";
+import { Bag, ROUND, sparkShape, SQUARE, tone, WARM, type Out } from "./furniture.ts";
+import { wire } from "./garden.ts";
 import { C } from "./palette.ts";
 
-type Color = THREE.ColorRepresentation;
-
-// --- Mảnh ghép của vỏ phòng -------------------------------------------------------------------------------------------
-/** Cánh cửa lá sách: bản lề ở x = 0, mở về +X, mặt quay về +Z. */
-export function shutter(w: number, h: number): THREE.BufferGeometry {
-	const b = new Bag(), f = 0.055, dark = tone(C.teal, 0.8);
-	b.box(w - 0.02, h, 0.02, tone(C.teal, 0.62), w / 2, 0, -0.012);
-	for (const x of [f / 2, w - f / 2]) b.box(f, h, 0.05, C.teal, x, 0, 0);
-	for (const y of [0, h / 2 - f / 2, h - f]) b.box(w, f, 0.052, C.teal, w / 2, y, 0);
-	const n = Math.round(h / 0.105);
-	for (let i = 1; i < n; i++) b.box(w - f * 2, 0.075, 0.014, i % 2 ? C.teal : dark, w / 2, (i * h) / n - 0.037, 0.008, { rx: 0.5 });
-	return b.geometry();
-}
-/** Một hàng ngói ống chạy từ nóc (y cao) xuống mép hiên ở +Z, kèm đầu ngói tròn. */
-export function roofTile(color: Color, front: boolean): THREE.BufferGeometry {
-	const b = new Bag(), long = 0.52, tilt = 0.4;
-	b.any(new THREE.CylinderGeometry(0.095, 0.095, long, 7, 1, true, Math.PI / 2, Math.PI), color, { y: 0.11, z: 0.23, rx: Math.PI / 2 + tilt });
-	if (front) b.any(new THREE.CircleGeometry(0.095, 10), tone(color, 1.25), { y: 0.11 - Math.sin(tilt) * long * 0.5, z: 0.23 + Math.cos(tilt) * long * 0.5 }).any(new THREE.CircleGeometry(0.042, 8), C.cream, { y: 0.11 - Math.sin(tilt) * long * 0.5, z: 0.233 + Math.cos(tilt) * long * 0.5 });
-	return b.geometry();
-}
-/** Con tiện gỗ cao `h`. */
-export function baluster(h: number, color: Color): THREE.BufferGeometry {
-	const b = new Bag();
-	b.lathe([[0.03, 0], [0.03, 0.07], [0.017, 0.14], [0.042, 0.33], [0.018, 0.5], [0.042, 0.67], [0.017, 0.86], [0.03, 0.93], [0.03, 1]].map(([r, y]) => [r, y * h]), color, 0, 0, 0, 6);
-	return b.geometry();
-}
-/** Cánh cửa chính: bản lề ở z = 0, mở về +Z; ô kính nhiều màu trên, pa-nô gỗ dưới. */
+/** Khung cánh cửa chính bằng thép đen: bản lề ở z = 0, mở về +Z. Kính là lưới riêng (doorGlass). */
 export function doorLeaf(): THREE.BufferGeometry {
-	const b = new Bag(), w = 0.985, m = w / 2, wood = tone(C.woodDark, 1.12), panes = [C.mustard, C.teal, C.coral, C.sky, C.cream, C.mustard];
-	b.box(0.07, 2.6, w, wood, 0, 0.03, m, { r: 0.015 });
-	for (let i = 0; i < 6; i++) b.box(0.086, 0.4, 0.29, panes[i], 0, 1.18 + (i >> 1) * 0.44, m - 0.165 + (i % 2) * 0.33);
-	b.box(0.1, 0.62, 0.66, tone(C.woodDark, 0.86), 0, 0.3, m, { r: 0.02 }).box(0.115, 0.4, 0.44, wood, 0, 0.41, m, { r: 0.03 });
-	b.cyl(0.05, 0.05, 0.13, C.mustard, 0, 0.995, 0.9, 10, { rz: Math.PI / 2 }).ball(0.045, C.mustard, 0.08, 1.02, 0.9, {}, 7).ball(0.045, C.mustard, -0.08, 1.02, 0.9, {}, 7);
+	const b = new Bag(), w = 0.985, m = w / 2;
+	for (const z of [0.035, w - 0.035]) b.box(0.05, 2.6, 0.07, C.black, 0, 0.03, z);
+	for (const [y, h] of [[0.03, 0.12], [1.02, 0.05], [2.55, 0.08]]) b.box(0.05, h, w - 0.14, C.black, 0, y, m);
+	for (const s of [-1, 1]) b.box(0.03, 0.6, 0.03, C.oak, s * 0.06, 0.85, w - 0.14).box(0.05, 0.03, 0.03, C.oak, s * 0.03, 0.9, w - 0.14).box(0.05, 0.03, 0.03, C.oak, s * 0.03, 1.38, w - 0.14);
 	return b.geometry();
 }
 
-// --- Đèn lồng ---------------------------------------------------------------------------------------------------------
-const SILK = ["#ea5142", "#f6b63c", "#45aaa2", "#f08a9b", "#f28a45", "#8d79d6", "#8cc063"];
-/** Thân lụa phồng theo nan, gốc ở móc treo; trắng xám để nhuộm bằng màu của từng cái. */
-function lanternShape(p: [number, number][]): THREE.BufferGeometry {
-	const b = new Bag(), top = -0.12, h = p[p.length - 1][1];
-	for (let i = 0; i + 1 < p.length; i++) {
-		const [r0, y0] = p[i], [r1, y1] = p[i + 1], k = 1 - ((y0 + y1) / 2 / h - 0.45) ** 2 * 1.5;
-		b.any(new THREE.CylinderGeometry(r0, r1, y1 - y0, 14, 1, true), new THREE.Color(k, k, k), { y: top - (y0 + y1) / 2 });
-	}
-	const g = b.geometry(), at = g.attributes.position, col = g.attributes.color;
-	for (let i = 0; i < at.count; i += 3) {
-		const a = Math.atan2(at.getX(i) + at.getX(i + 1) + at.getX(i + 2), at.getZ(i) + at.getZ(i + 1) + at.getZ(i + 2)), k = Math.floor((a / Math.PI) * 7 + 7.001) % 2 ? 0.86 : 1;
-		for (let j = i; j < i + 3; j++) col.setXYZ(j, col.getX(j) * k, col.getY(j) * k, col.getZ(j) * k);
-	}
-	const cap = "#5a4036", r = p[0][0];
-	b.put(g, 0, 0, 0).cyl(0.006, 0.006, 0.12, cap, 0, -0.12, 0, 4).cyl(r * 0.8, r * 1.1, 0.035, cap, 0, top - 0.01, 0, 10).cyl(r * 1.1, r * 0.8, 0.035, cap, 0, top - h - 0.025, 0, 10);
-	b.ball(0.026, "#e8e8e8", 0, top - h - 0.05, 0, {}, 6).cyl(0.016, 0.034, 0.17, "#d5d5d5", 0, top - h - 0.24, 0, 6);
-	g.dispose();
-	return b.geometry();
+// --- Đèn thả và dây đèn -------------------------------------------------------------------------------------------------
+interface Hang { x: number; y: number; z: number; s: number; drop: number }
+const BULBS: Hang[] = Array.from({ length: 11 }, (_, i) => { const [x, y, z] = wire((i + 1) / 12); return { x, y, z, s: 0.5, drop: 0 }; });
+/** Ba bóng thả trên quầy pha chế, treo ở một thanh thép vươn ra từ tường. */
+const RAIL = { y: 3.8, z: 1.15 }, GLOBES: Hang[] = [12, 13.4, 14.8].map((x, i) => ({ x, y: RAIL.y, z: RAIL.z, s: 1, drop: 0.62 + (i % 2) * 0.16 }));
+/** Bóng thuỷ tinh đục trên đuôi đèn đen, gốc ở chỗ treo. */
+function globe(cord: number): THREE.BufferGeometry {
+	const b = new Bag();
+	if (cord) b.cyl(0.007, 0.007, cord, C.black, 0, -cord, 0, 4);
+	b.cyl(0.05, 0.06, 0.1, C.black, 0, -cord - 0.1, 0, 8);
+	const g = new THREE.SphereGeometry(0.17, 14, 10).toNonIndexed(), n = g.attributes.normal, col = new Float32Array(n.count * 3), c = new THREE.Color("#ffe6bd"), k = new THREE.Color();
+	// Mép dưới sáng hơn mép trên cho ra khối tròn
+	for (let i = 0; i < n.count; i++) k.copy(c).multiplyScalar(0.9 - 0.12 * n.getY(i) + 0.06 * n.getZ(i)).toArray(col, i * 3);
+	g.setAttribute("color", new THREE.BufferAttribute(col, 3)); g.deleteAttribute("uv"); g.translate(0, -cord - 0.24, 0);
+	return b.put(g, 0, 0, 0).geometry();
 }
-const SHAPES: [number, number][][] = [
-	[[0.075, 0], [0.17, 0.05], [0.215, 0.14], [0.215, 0.2], [0.17, 0.29], [0.075, 0.34]], // tròn dẹt
-	[[0.07, 0], [0.19, 0.07], [0.2, 0.13], [0.13, 0.27], [0.06, 0.4]], // củ tỏi
-	[[0.08, 0], [0.14, 0.05], [0.15, 0.22], [0.14, 0.39], [0.08, 0.44]], // ống
-];
-interface Hang { x: number; y: number; z: number; s: number; silk: number; shape: number }
-/** Móc dây dưới mép hiên; đèn chỉ treo ở khoảng trống giữa các món trên tường. */
-const HOOKS = [10.7, 14.5, 18.2, 22.75], D = 0.3;
-const wireY = (x: number) => { let i = 0; while (i < HOOKS.length - 2 && HOOKS[i + 1] <= x) i++; const k = (x - HOOKS[i]) / (HOOKS[i + 1] - HOOKS[i]); return 3.99 - 0.6 * k * (1 - k); };
-const LANTERNS: Hang[] = [
-	...[11.35, 12.2, 13.05, 13.9, 15.7, 18.62, 20.5, 21.5, 22.5].map((x, i) => ({ x, y: wireY(x), z: D, s: 0.86, silk: i % 7, shape: i % 3 })),
-	// Đôi đèn đỏ hai bên biển hiệu
-	{ x: 0.3, y: 3.0, z: DOOR.z - 1.16, s: 0.88, silk: 0, shape: 0 }, { x: 0.3, y: 3.0, z: DOOR.z + 1.16, s: 0.88, silk: 0, shape: 0 },
-];
-export function makeLanterns(material: THREE.Material) {
-	const root = new THREE.Group(), o = new THREE.Object3D(), sets = SHAPES.map((p, k) => {
-		const list = LANTERNS.filter(l => l.shape === k), m = new THREE.InstancedMesh(lanternShape(p), material, list.length);
-		list.forEach((l, i) => m.setColorAt(i, new THREE.Color(SILK[l.silk])));
-		root.add(m);
-		return { m, list };
-	});
+export function makeLamps(material: THREE.Material) {
+	const root = new THREE.Group(), o = new THREE.Object3D(), sets = [BULBS, ...GLOBES.map(g => [g])].map(list => { const m = new THREE.InstancedMesh(globe(list[0].drop), material, list.length); root.add(m); return { m, list }; });
 	let calm = false;
-	/** Đung đưa như con lắc: mỗi đèn một nhịp, đèn nhỏ nhanh hơn. `live` về 0 thì đứng yên hẳn. */
+	/** Đung đưa như con lắc, mỗi bóng một nhịp. `live` về 0 thì đứng yên hẳn. */
 	const update = (t: number, live: number) => {
 		if (live < 0.01) { if (calm) return; live = 0; }
 		calm = live === 0;
 		for (const { m, list } of sets) {
 			list.forEach((l, i) => {
-				const p = l.x * 1.7 + l.z * 2.3, w = 1.55 / Math.sqrt(l.s);
+				const p = l.x * 1.7 + l.z * 2.3, w = 2.1 - l.drop, a = l.drop ? 0.02 : 0.06;
 				o.position.set(l.x, l.y, l.z); o.scale.setScalar(l.s);
-				o.rotation.set(live * 0.045 * Math.sin(t * w + p), t * 0, live * (0.05 * Math.sin(t * w * 0.93 + p * 1.6) + 0.025 * Math.sin(t * 0.41 + p)));
+				o.rotation.set(live * a * Math.sin(t * w + p), 0, live * a * Math.sin(t * w * 0.93 + p * 1.6));
 				o.updateMatrix(); m.setMatrixAt(i, o.matrix);
 			});
 			m.instanceMatrix.needsUpdate = true;
@@ -101,69 +52,67 @@ export function makeLanterns(material: THREE.Material) {
 	return { root, update };
 }
 
-// --- Đồ treo tường, bình hoa ------------------------------------------------------------------------------------------
-/** Đan nan trong hình tròn (hay bầu dục), mặt quay về +Z. */
-function weave(b: Bag, rx: number, ry: number, cell: number, c: Color) {
-	const n = Math.ceil(rx / cell), m = Math.ceil(ry / cell);
-	for (let i = -n; i <= n; i++) for (let j = -m; j <= m; j++) {
-		if (((i * cell) / rx) ** 2 + ((j * cell) / ry) ** 2 > 0.98) continue;
-		b.any(new THREE.PlaneGeometry(cell * 0.97, cell * 0.97), tone(c, (i + j) % 2 ? 0.86 : 1.04), { x: i * cell, y: j * cell, z: 0.032 });
-	}
-}
-export const CLOCK = { x: 17.72, y: 2.66, r: 0.56, drop: 1.18 };
+// --- Đồ treo tường ------------------------------------------------------------------------------------------------------
+export const CLOCK = { x: 17.72, y: 2.75, r: 0.46 };
 export function decorate(o: Out) {
 	const s = o.solid;
-	// Dây treo đèn lồng dưới mép hiên
-	const from = HOOKS[0], to = HOOKS[HOOKS.length - 1];
-	s.tube(Array.from({ length: 25 }, (_, i) => { const x = from + ((to - from) * i) / 24; return [x, wireY(x), D]; }), 0.012, C.woodDark, 48, 4);
-	for (const x of HOOKS) s.box(0.05, 0.06, D + 0.03, C.woodDark, x, 3.96, D / 2);
-	for (const l of LANTERNS) {
-		if (l.z === D) o.halo.north(l.x, l.y - 0.55, 0.02, 1.7, 1.6, ROUND, SILK[l.silk], 0.6);
-		else { o.halo.west(l.z, l.y - 0.5, 0.02, 1.5, 1.6, ROUND, SILK[l.silk], 0.7); s.box(l.x + 0.03, 0.035, 0.035, C.woodDark, l.x / 2, l.y - 0.01, l.z); }
+	for (const l of BULBS) o.halo.flat(l.x, 0.052, l.z, 1.5, 1.5, ROUND, WARM, 0.22);
+	// Thanh treo đèn trên quầy
+	s.box(4.1, 0.035, 0.035, C.black, 13.4, RAIL.y, RAIL.z);
+	for (const x of [11.4, 15.4]) s.box(0.035, 0.035, RAIL.z, C.black, x, RAIL.y, RAIL.z / 2).box(0.12, 0.12, 0.02, C.black, x, RAIL.y - 0.04, 0.01);
+	// Ray đèn dọc tường góc nghỉ, đầu đèn chiếu vào tường
+	s.box(5.9, 0.04, 0.05, C.black, 19.7, 3.86, 0.52);
+	for (const x of [16.95, 19.7, 22.5]) s.box(0.03, 0.03, 0.5, C.black, x, 3.865, 0.25);
+	for (const x of [17.72, 18.9, 20.06, 21.2]) {
+		s.cyl(0.055, 0.055, 0.2, C.black, x, 3.62, 0.46, 10, { rx: 0.5 }).box(0.02, 0.1, 0.02, C.black, x, 3.77, 0.52);
+		o.halo.north(x, 3.05, 0.02, 1.5, 1.9, ROUND, WARM, 0.42);
 	}
-	for (const x of [11.2, 17.2, 21]) o.halo.flat(x, 0.05, 2.4, 6.5, 4.6, ROUND, "#ffb070", 0.2);
+	for (const x of [11.2, 17.2, 21]) o.halo.flat(x, 0.05, 2.4, 6.5, 4.6, ROUND, "#ffc894", 0.2);
 
-	// Mẹt tre gắn bông spark: điểm nhấn trên kệ sách
-	s.sub(0.02, 3.2, 11.5, Math.PI / 2, 1, b => {
-		weave(b, 0.76, 0.76, 0.108, C.bamboo);
-		b.any(new THREE.TorusGeometry(0.78, 0.05, 7, 36), tone(C.wood, 1.08), { z: 0.04 }).any(new THREE.TorusGeometry(0.7, 0.018, 5, 36), C.woodLight, { z: 0.04 });
+	// Bông spark phát sáng trên kệ sách
+	s.sub(0, 3.22, 11.5, Math.PI / 2, 1, b => b.cyl(0.74, 0.74, 0.05, C.black, 0, -0.025, 0.028, 40, { rx: Math.PI / 2 }));
+	o.lit.sub(0.075, 3.22, 11.5, Math.PI / 2, 1, b => b.any(sparkShape(0.56), "#f47a4a", { sz: 1.1 }));
+	o.halo.west(11.5, 3.22, 0.012, 2.9, 2.9, ROUND, C.clay, 0.6);
+	// Bảng trắng có giấy nhớ
+	s.sub(0, 0, 10.0, Math.PI / 2, 1, b => {
+		b.box(1.3, 0.96, 0.03, C.black, 0, 2.72, 0.016).box(1.24, 0.9, 0.012, "#fbfbf8", 0, 2.75, 0.035).box(0.5, 0.025, 0.06, C.steel, 0.2, 2.7, 0.06);
+		for (const [i, [x, y, c]] of ([[-0.42, 3.4, C.mustard], [-0.2, 3.41, C.mustard], [-0.42, 3.17, C.rose], [-0.2, 3.18, "#a9d8c4"], [-0.42, 2.94, "#a9cdee"]] as [number, number, string][]).entries()) b.box(0.17, 0.17, 0.004, c, x, y, 0.043, { rz: (i % 3 - 1) * 0.05 });
+		// Sơ đồ ba ô nối nhau và vài dòng ghi
+		for (const [x, y, c] of [[0.1, 3.42, C.clay], [0.42, 3.42, C.forest], [0.26, 3.14, C.ink]] as [number, number, string][]) for (const [w, h, dx, dy] of [[0.2, 0.012, 0, 0], [0.2, 0.012, 0, 0.12], [0.012, 0.12, -0.1, 0.006], [0.012, 0.12, 0.1, 0.006]]) b.box(w, h, 0.004, c, x + dx, y + dy, 0.043);
+		b.box(0.1, 0.012, 0.004, C.ink, 0.26, 3.475, 0.043).box(0.012, 0.13, 0.004, C.ink, 0.26, 3.28, 0.043);
+		for (let i = 0; i < 3; i++) b.box(0.44 - i * 0.09, 0.016, 0.004, C.stone, 0.26 - i * 0.045, 2.98 - i * 0.07, 0.043);
 	});
-	o.lit.sub(0.085, 3.2, 11.5, Math.PI / 2, 1, b => b.any(sparkShape(0.62), "#f47a4a", { sz: 1.3 }).ball(0.1, "#f47a4a", 0, 0, 0, { sz: 0.6 }, 10));
-	o.halo.west(11.5, 3.2, 0.066, 2.7, 2.7, ROUND, C.clay, 0.42);
-	// Nón lá và quạt nan hai bên
-	s.sub(0.02, 3.12, 10.02, Math.PI / 2, 1, b => {
-		b.any(new THREE.ConeGeometry(0.44, 0.24, 24), C.straw, { z: 0.13, rx: Math.PI / 2 });
-		for (const k of [0.3, 0.55, 0.78, 1]) b.any(new THREE.TorusGeometry(0.44 * k, 0.009, 4, 24), k === 1 ? C.wood : C.bamboo, { z: 0.25 - 0.24 * k + 0.006 });
-		b.tube([[-0.36, -0.2, 0.03], [-0.2, -0.56, 0.05], [0.02, -0.66, 0.05], [0.2, -0.54, 0.05], [0.36, -0.2, 0.03]], 0.02, C.rose, 14, 4);
-	});
-	s.sub(0.02, 3.2, 12.95, Math.PI / 2, 1, b => {
-		weave(b, 0.33, 0.38, 0.072, C.straw);
-		b.any(new THREE.TorusGeometry(0.36, 0.02, 5, 26), C.red, { z: 0.03, sy: 1.13 }).box(0.05, 0.86, 0.035, C.wood, 0, -0.78, 0.045, { r: 0.012 }).box(0.17, 0.17, 0.01, C.red, 0, 0.035, 0.032, { rz: Math.PI / 4 });
+	// Máy lạnh treo tường
+	s.sub(0, 3.2, 12.98, Math.PI / 2, 1, b => {
+		b.box(1.1, 0.36, 0.24, "#f7f6f3", 0, 0, 0.12, { r: 0.05, q: 2 }).box(0.96, 0.05, 0.05, "#c9c9c6", 0, 0.015, 0.215, { rx: 0.5 }).box(0.07, 0.022, 0.006, "#7fe0c8", 0.4, 0.13, 0.243);
 	});
 
-	// Bình men lam cắm cành đào cạnh trường kỷ
-	const X = 21.55, Z = 0.4, rnd = dice(12), top = 0.72;
-	s.lathe([[0, 0], [0.13, 0], [0.15, 0.03], [0.225, 0.26], [0.215, 0.42], [0.1, 0.6], [0.095, 0.66], [0.135, top], [0.1, top]], "#fdfaf3", X, 0, Z, 18);
-	for (const [r0, r1, y, h] of [[0.153, 0.16, 0.04, 0.03], [0.229, 0.224, 0.235, 0.1], [0.104, 0.115, 0.575, 0.03]]) s.cyl(r1, r0, h, C.indigo, X, y, Z, 18);
-	const grow = (a: number[], dir: number[], l: number, r: number, deep: number) => {
-		const c = a.map((v, i) => v + dir[i] * l);
-		c[2] = Math.max(0.12, c[2]);
-		s.limb(a, c, r, r * 0.65, "#6d4a3c", 5);
-		if (deep < 3) for (let i = 0; i < (deep ? 2 : 3); i++) { const d = dir.map((v, j) => v + (rnd() - 0.5) * (j === 1 ? 0.5 : 1.35)), n = Math.hypot(...d); grow(c, d.map(v => v / n), l * (0.66 + rnd() * 0.2), r * 0.65, deep + 1); }
-		if (deep) for (let i = 0; i < 2; i++) {
-			const k = 0.35 + rnd() * 0.65, p = a.map((v, j) => v + (c[j] - v) * k + (rnd() - 0.5) * 0.05), q = 0.038 + rnd() * 0.018;
-			s.ball(q, ["#f49ab0", "#f7b6c4", C.rose][Math.floor(rnd() * 3)], p[0], p[1], p[2], { sy: 0.8 }, 6);
-			if (rnd() < 0.25) s.ball(0.03, C.leaf, p[0] + 0.05, p[1] + 0.02, p[2] + 0.03, { sy: 0.4, sz: 1.5 }, 5);
-		}
-	};
-	for (const d of [[-0.22, 0.97, 0.1], [0.24, 0.96, 0.12]]) grow([X, top - 0.1, Z], d, 0.44, 0.03, 0);
-
-	// Đồng hồ quả lắc vỏ gỗ
-	const { x, y, r, drop } = CLOCK;
-	s.box(0.66, drop + 0.1, 0.09, C.woodDark, x, y - drop - 0.1, 0.045, { r: 0.02 }).box(0.5, drop - 0.68, 0.02, "#4a2f28", x, y - drop, 0.09).box(0.8, 0.07, 0.15, C.wood, x, y - drop - 0.16, 0.075, { r: 0.02 });
-	s.cyl(r, r, 0.12, C.woodDark, x, y - 0.06, 0.06, 36, { rx: Math.PI / 2 }).any(new THREE.TorusGeometry(r - 0.02, 0.035, 6, 36), C.wood, { x, y, z: 0.12 });
+	// Đồng hồ tròn viền đen
+	const { x, y, r } = CLOCK;
+	s.cyl(r, r, 0.07, C.black, x, y - 0.035, 0.036, 36, { rx: Math.PI / 2 });
+	// Hai đèn hắt bên biển hiệu
+	for (const z of [DOOR.z - 1.5, DOOR.z + 1.42]) { s.box(0.1, 0.34, 0.09, C.black, 0.05, 2.4, z); o.lit.box(0.07, 0.012, 0.07, "#ffe2b0", 0.05, 2.742, z).box(0.07, 0.012, 0.07, "#ffe2b0", 0.05, 2.387, z); o.halo.west(z, 2.57, 0.014, 0.9, 2.0, SQUARE, WARM, 0.55); }
 }
-/** Quả lắc, gốc ở trục quay. */
-export function pendulum(): THREE.BufferGeometry {
-	return new Bag().box(0.022, 0.96, 0.012, C.mustard, 0, -0.96, 0).cyl(0.105, 0.105, 0.025, C.mustard, 0, -0.99, 0.004, 18, { rx: Math.PI / 2 }).cyl(0.07, 0.07, 0.03, "#ffe08a", 0, -0.99, 0.006, 14, { rx: Math.PI / 2 }).geometry();
+/** Ánh đèn dải hắt từ đỉnh tường xuống: nửa dưới của ô vuông mềm. */
+export const WASH = [(SQUARE[0] + SQUARE[2]) / 2 - 0.01, 0.02, (SQUARE[0] + SQUARE[2]) / 2 + 0.01, 0.5];
+export const oakSlats = (b: Bag, x0: number, x1: number, y0: number, y1: number) => { b.box(x1 - x0, y1 - y0, 0.012, tone(C.oakDark, 0.55), (x0 + x1) / 2, y0, 0.007); for (let x = x0 + 0.05; x < x1; x += 0.115) b.box(0.068, y1 - y0, 0.028, C.oak, x, y0, 0.026); };
+
+/** Hơi nước bốc lên từ ấm trà, máy cà phê: vài tấm mỏng quay về camera, hình khói tính trong bộ tô. */
+export function makeSteam() {
+	const at: [number, number, number, number][] = [[12.03, 1.1, 1.32, 0.5], [14.26, 1.06, 1.34, 0.36], [18.86, 0.6, 3.5, 0.42]], pos: number[] = [], uv: number[] = [], seed: number[] = [], k = Math.SQRT1_2 * 0.36;
+	at.forEach(([x, y, z, h], i) => { for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) { pos.push(x + (u - 0.5) * k * h * 2, y + v * h, z - (u - 0.5) * k * h * 2); uv.push(u, v); seed.push(i * 7.3); } });
+	const g = new THREE.BufferGeometry(), live = { value: 0 }, t = { value: 0 };
+	g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute("seed", new THREE.Float32BufferAttribute(seed, 1));
+	const root = new THREE.Mesh(g, new THREE.ShaderMaterial({
+		uniforms: { live, t }, transparent: true, depthWrite: false,
+		vertexShader: "attribute float seed; varying vec2 vUv; varying float vS; void main() { vUv = uv; vS = seed; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
+		fragmentShader: `uniform float live, t; varying vec2 vUv; varying float vS;
+void main() {
+	float y = vUv.y, x = vUv.x - .5 + .2 * y * sin(y * 5. - t * 1.3 + vS) + .07 * sin(y * 11. - t * 2.1 + vS);
+	float a = smoothstep(.06 + .2 * y, 0., abs(x)) * smoothstep(0., .15, y) * (1. - y) * (.65 + .35 * sin(y * 9. - t * 2.6 + vS));
+	gl_FragColor = vec4(1., .98, .95, a * .5 * live);
+}`,
+	}));
+	root.renderOrder = 4;
+	return { root, update(now: number, alive: number) { t.value = now % 6000; live.value = alive; } };
 }
