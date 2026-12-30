@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod mask;
 mod reader;
+mod send;
 mod stats;
 mod steps;
 mod win;
@@ -97,6 +98,30 @@ fn save(settings: Value) -> Result<(), String> {
         .map_err(|e| format!("Không lưu được cài đặt: {e}"))
 }
 
+/// Mỗi lúc một tin, để hai tin không chen chữ của nhau trong ô chat.
+static ONE: Mutex<()> = Mutex::new(());
+async fn with_session(app: AppHandle, id: String, job: impl FnOnce(&send::Target) -> Result<(), String> + Send + 'static) -> Result<(), String> {
+    let w = app.state::<Shared>().last.lock().unwrap().workers.iter().find(|w| w.id == id).cloned().ok_or("Nhân viên này vừa ra về")?;
+    if !w.rscode {
+        return Err("Phiên này không mở trong RSCode nên không nhắn từ đây được".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        job(&send::Target { pid: w.pid, id: w.id, name: w.tab })
+    }).await.map_err(|e| format!("Gửi bị hỏng giữa chừng: {e}"))?
+}
+#[tauri::command]
+async fn reply(app: AppHandle, id: String, text: String) -> Result<(), String> {
+    if app.state::<Shared>().last.lock().unwrap().workers.iter().any(|w| w.id == id && w.action == "wait") {
+        return Err(send::WAITING.into());
+    }
+    with_session(app, id, move |t| send::deliver(t, &text)).await
+}
+#[tauri::command]
+async fn open_in(app: AppHandle, id: String) -> Result<(), String> {
+    with_session(app, id, send::reveal).await
+}
+
 #[tauri::command]
 fn mini(app: AppHandle, on: bool) -> Result<(), String> {
     let w = app.get_webview_window("main").ok_or("Không thấy cửa sổ")?;
@@ -136,7 +161,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![office, load, save, mini])
+        .invoke_handler(tauri::generate_handler![office, load, save, mini, reply, open_in])
         .setup(|app| {
             let open = MenuItem::with_id(app, "open", "Mở văn phòng", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Thoát hẳn", true, None::<&str>)?;

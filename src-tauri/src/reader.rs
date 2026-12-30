@@ -257,6 +257,11 @@ pub struct Worker {
     pub steps: Vec<Step>,
     pub reply: String,
     pub interns: Vec<Intern>,
+    /// Mở trong RSCode nên nhắn vào được.
+    pub rscode: bool,
+    /// Tên phiên nguyên văn để tìm đúng tab, không đưa ra giao diện.
+    #[serde(skip)]
+    pub tab: String,
 }
 
 struct Live {
@@ -401,6 +406,8 @@ impl Reader {
                 action,
                 sentence,
                 interns,
+                rscode: value["entrypoint"] == "claude-vscode",
+                tab: value["name"].as_str().unwrap_or("Claude Code").to_string(),
             });
         }
         out
