@@ -59,7 +59,7 @@ export function makeDemo(people: number): DemoView {
 		const job = JOBS[born % JOBS.length], ago = first ? between(3, 25) * MIN : 0;
 		const w: Worker = {
 			id: `demo-${++born}`, pid: 0, title: job.title, cwd: `D:\\Dự án\\${job.project}`, project: job.project, action: "unknown", sentence: "",
-			since: first ? now - ago : 0, idleSince: 0, steps: [], reply: first ? job.reply : "", interns: [],
+			since: first ? now - ago : 0, idleSince: 0, steps: [], reply: first ? job.reply : "", interns: [], rscode: true,
 		};
 		if (first) w.steps = [0.2, 0.5, 0.9].map((k, i) => ({ at: now - ago * k, text: `Đang ${["sửa", "đọc", "xem"][i]} file ${job.files[i % job.files.length]}` }));
 		const s = { w, until: 0 };

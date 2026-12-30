@@ -7,7 +7,8 @@ import { Bag, desk, fixed, loadKit, makeOut, planter, Quads, sill, SQUARE, strin
 import { PAINT } from "./geo.ts";
 import { makeMood } from "./light.ts";
 import { C, projectColor } from "./palette.ts";
-import { blobTexture, BOARD, floorTexture, makeArt, makePlates, makeScreens, makeSlate, paintBoard, paintStats } from "./screens.ts";
+import { blobTexture, BOARD, floorTexture, makeArt, makePlates, makeSlate, paintBoard, paintStats } from "./art.ts";
+import { makeScreens } from "./screens.ts";
 
 const H = 4.2, T = 0.3, LOW = 1.12; // cao tường, dày tường, cao phần ốp gỗ
 const CREAM = "#f6e3ca", SAGE = "#cfdcc0", TRIM = "#fff8ec", PANEL = "#c9977a";
@@ -235,11 +236,10 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 	function paintStats2(l: { done: string; hours: string; best: string }) { stats.draw(c => paintStats(c, l)); }
 	for (const m of [planks, art.map]) renderer.initTexture(m);
 
-	let boardKey = "null";
 	const zero = new THREE.Color("#e6d6bf"), warm = new THREE.Color("#ffffff");
 	return {
 		root,
-		background: mood.background,
+		background: mood.background, mood,
 		rebuild(sim) {
 			const n = sim.layout.rows;
 			if (n !== built) {
@@ -259,10 +259,6 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 		},
 		screen: screens.set,
 		stats: paintStats2,
-		board(lines) {
-			const k = JSON.stringify(lines);
-			if (k !== boardKey) { boardKey = k; board.draw(c => paintBoard(c, lines)); }
-		},
 		update(sim, now, lively, t, dt) {
 			live = live < 0 ? lively : live + (lively - live) * (1 - Math.exp(-1.6 * dt));
 			mood.update(now, live, t);

@@ -17,3 +17,6 @@ export async function load(): Promise<Saved> {
 }
 export const save = (s: Saved): Promise<void> => (app ? invoke("save", { settings: s }) : Promise.resolve());
 export const mini = (on: boolean): Promise<void> => (app ? invoke("mini", { on }) : Promise.resolve());
+const only = "Chỉ nhắn được khi mở app thật";
+export const reply = (id: string, text: string): Promise<void> => (app ? invoke("reply", { id, text }) : Promise.reject(only));
+export const openIn = (id: string): Promise<void> => (app ? invoke("open_in", { id }) : Promise.reject(only));

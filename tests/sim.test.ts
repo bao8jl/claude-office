@@ -9,7 +9,7 @@ import type { Action, Worker } from "../src/types.ts";
 const rng = (s: number) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; };
 const ACTIONS: Action[] = ["think", "read", "write", "command", "web", "delegate", "wait", "error", "idle", "idle", "idle", "unknown"];
 const person = (i: number, action: Action, projects: number): Worker => ({
-	id: `w${i}`, pid: i, title: "", cwd: "", project: `Dự án ${i % projects}`, action, sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [],
+	id: `w${i}`, pid: i, title: "", cwd: "", project: `Dự án ${i % projects}`, action, sentence: "", since: 0, idleSince: 0, steps: [], reply: "", interns: [], rscode: true,
 });
 
 test("mọi chỗ đều đi tới được", () => {

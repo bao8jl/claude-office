@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { W } from "../sim/layout.ts";
 import { LAMPS } from "./furniture.ts";
-import { skyline } from "./screens.ts";
+import { skyline } from "./art.ts";
 
 const NAMES = ["top", "low", "sky", "ground", "sun", "back"] as const;
 /** Giờ, sáu màu theo thứ tự trên, độ sáng trời, độ sáng nắng, đèn (0..1), đêm (0..1). */

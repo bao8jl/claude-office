@@ -25,12 +25,18 @@ export interface RoomView {
 	screen(cell: number, kind: ScreenKind): void;
 	/** Bảng thống kê trên tường. */
 	stats(lines: { done: string; hours: string; best: string }): void;
-	/** Bảng trắng phòng họp; null là hình vẽ nguệch ngoạc bình thường. */
-	board(lines: { name: string; text: string; color: string }[] | null): void;
 	/** Mỗi khung hình: đồng hồ, cửa ra vào, màn hình, ánh sáng theo giờ. `lively` 0 là không có ai (đèn tối nhẹ), 1 là có người. */
 	update(sim: Sim, now: Date, lively: number, t: number, dt: number): void;
-	/** Màu nền ngoài phòng theo giờ. */
-	background: THREE.Color;
+	/** Màu nền ngoài phòng theo giờ, độ tối của trời và độ bật đèn (0..1). */
+	background: THREE.Color; readonly mood: { night: number; lamp: number };
+}
+/** src/scene/outside.ts: `export function makeOutside(): OutsideView` - phố xá quanh văn phòng. */
+export interface OutsideView {
+	root: THREE.Object3D;
+	/** Phòng dài ra hay ngắn lại theo số dãy bàn: phố dời theo. */
+	fit(depth: number): void;
+	/** `night`, `lamp` 0..1 và `sky` lấy từ RoomView.mood. `smooth` là false khi app đang vẽ thưa: đừng cho xe cộ, người đi lại, chỉ giữ chuyển động chậm. */
+	update(o: { night: number; lamp: number; background: THREE.Color; smooth: boolean }, t: number, dt: number): void;
 }
 /** src/scene/fx.ts: `export function makeFx(): FxView` */
 export interface FxView {
@@ -60,7 +66,10 @@ export interface SoundView {
 }
 /** src/ui.ts: `export function makeUi(on: UiActions): UiView` */
 export interface UiActions {
-	meet(): void; party(): void;
+	/** Gửi lời của sếp vào đúng phiên trong RSCode. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */
+	reply(id: string, text: string): Promise<void>;
+	/** Đưa RSCode lên trước, mở đúng phiên này. */
+	openIn(id: string): Promise<void>;
 	select(id: string | null): void;
 	mini(on: boolean): void;
 	/** null là thôi xem thử. */
