@@ -77,7 +77,7 @@ export interface SoundView {
 }
 /** bell: có người cần sếp; done: xong việc; error: gặp lỗi. Còn lại là tiếng sinh hoạt. */
 export type SoundName = "bell" | "done" | "error" | "send" | "door" | "brew" | "pour" | "can" | "purr" | "meow" | "bark" | "fish" | "chess" | "page" | "click";
-/** src/ui.ts: `export function makeUi(on: UiActions): UiView` */
+/** src/ui.ts: `export function makeUi(on: UiActions, quick: { list?: string[]; save(list: string[]): void }): UiView`, `quick` là câu nhắn nhanh sếp tự đặt. */
 export interface UiActions {
 	/** Gửi lời của sếp vào đúng phiên trong RSCode. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */
 	reply(id: string, text: string): Promise<void>;
