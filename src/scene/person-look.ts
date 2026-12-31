@@ -41,7 +41,7 @@ const FLAT = new Set<Hair>(["short", "ponytail", "bob", "bald", "long", "buzz", 
 const BEARDY = new Set<Hair>(["short", "bald", "spiky", "quiff", "mohawk", "buzz", "topknot", "locks", "slick", "elder", "mullet", "undercut", "middle"]);
 const LADY = new Set<Hair>(["bun", "ponytail", "bob", "long", "buns", "pigtails", "braids", "sidebraid", "wavy", "pixie", "halfup", "layer", "lowbun", "puffs", "hime", "sidetail"]);
 /** Nhìn từ trước khó biết nam hay nữ: phải có thêm váy, hoa cài hay râu. */
-const VAGUE = new Set<Hair>(["pixie", "lowbun", "layer", "ponytail", "curly", "locks"]);
+const VAGUE = new Set<Hair>(["pixie", "lowbun", "layer", "ponytail", "curly", "locks", "mullet"]);
 
 /** mulberry32: cùng hạt giống luôn ra cùng một dãy. */
 export function dice(seed: number) {
