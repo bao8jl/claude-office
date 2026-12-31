@@ -20,6 +20,7 @@ export async function load(): Promise<Saved> {
 export const save = (s: Saved): Promise<void> => (app ? invoke("save", { settings: s }) : Promise.resolve());
 export const mini = (on: boolean): Promise<void> => (app ? invoke("mini", { on }) : Promise.resolve());
 const only = "Chỉ làm được khi mở app thật";
+export const stop = (id: string): Promise<void> => (app ? invoke("stop", { id }) : Promise.reject(only));
 export const reply = (id: string, text: string): Promise<void> => (app ? invoke("reply", { id, text }) : Promise.reject(only));
 export const openIn = (id: string): Promise<void> => (app ? invoke("open_in", { id }) : Promise.reject(only));
 export const openFile = (path: string): Promise<void> => (app ? invoke("open_file", { path }) : Promise.reject(only));

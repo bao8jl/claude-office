@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- Biểu tượng app, dựng bằng chính nhân viên của văn phòng. ?nho=1 là bản cho cỡ 16-32: cắt sát, bỏ chi tiết nhỏ. Chụp bằng tools/icon.py. -->
+<style>html, body { margin: 0; background: none } canvas { display: block }</style>
+<script type="module">
+import * as THREE from "three";
+import { Parts } from "/src/scene/geo.ts";
+import { makePerson } from "/src/scene/person.ts";
+import { newActor } from "/src/sim/sim.ts";
+
+const S = 1024, q = new URLSearchParams(location.search), tiny = q.has("nho");
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setSize(S, S); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.toneMapping = THREE.NeutralToneMapping;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(16, 1, 1, 50);
+
+const who = makePerson({ seed: 5, hair: "middle", outfit: "hoodie", hat: "none", shirt: "#4f9d9a", skin: "#fbd2b0", hairColor: "#4a3128", accent: "#fff6ea", glasses: "none", beard: "none", headset: false, badge: false, bag: false, flower: false, apron: "", wide: 1, tall: 1 });
+const a = newActor("icon");
+for (let i = 0; i < 40; i++) who.update(a, 0.4 + i / 60, 1 / 60);
+scene.add(who.root);
+
+// Lưng máy tính quay về người xem, dấu nhắc lệnh ">_" là việc nhân viên đang làm.
+const W = 1.06, H = 0.62, lap = new Parts(), mark = (x, y, w, rz) => lap.box(w, 0.085, 0.05, "#d97757", { x, y, z: 0.03, rz }, 0.04);
+lap.box(W, H, 0.06, "#fff6e9", { y: H / 2 }, 0.03);
+if (!tiny) mark(-0.16, 0.372, 0.21, -0.72), mark(-0.16, 0.268, 0.21, 0.72), mark(0.13, 0.212, 0.24, 0);
+const lid = lap.mesh(); lid.position.set(0, 0.8, 0.62); lid.rotation.x = -0.12; scene.add(lid);
+const desk = new Parts().box(6, 0.3, 2, "#dcb68a", { y: 0.65, z: 1.15 }, 0.03).mesh(); scene.add(desk);
+
+const sun = new THREE.DirectionalLight("#fff1d8", 2.9); sun.position.set(-3, 5, 5); sun.target.position.set(0, 1, 0);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.03; sun.shadow.radius = 4;
+Object.assign(sun.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 1, far: 14 });
+scene.add(sun, sun.target, new THREE.HemisphereLight("#fff8ee", "#f0c4a8", 2.5));
+
+const at = new THREE.Vector3(0.02, tiny ? 1.53 : 1.38, 0.2);
+cam.position.copy(at).add(new THREE.Vector3(0.75, 1.3, 6).setLength(tiny ? 4.3 : 6.1)); cam.lookAt(at);
+r.render(scene, cam);
+
+const out = document.body.appendChild(document.createElement("canvas")), c = out.getContext("2d"), m = tiny ? 0 : 40;
+out.width = out.height = S;
+c.beginPath(); c.roundRect(m, m, S - 2 * m, S - 2 * m, tiny ? 200 : 215); c.clip();
+const g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, "#f2a276"); g.addColorStop(1, "#cf6544");
+c.fillStyle = g; c.fillRect(0, 0, S, S);
+c.drawImage(r.domElement, m, m, S - 2 * m, S - 2 * m);
+document.title = "xong";
+</script>

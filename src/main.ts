@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import "./style.css";
-import { attach, chat, efforts, fullscreen, isFull, load, models, setEffort, setModel, mini as miniWindow, onPick, openFile, openFolder, openIn, project, reply, save, watchOffice, type Saved } from "./bridge.ts";
+import { attach, chat, efforts, fullscreen, isFull, load, models, setEffort, setModel, mini as miniWindow, onPick, openFile, openFolder, openIn, project, reply, save, stop, watchOffice, type Saved } from "./bridge.ts";
 import type { Bubble, PartOfDay, Person, PersonView, ScreenKind, SoundName } from "./contract.ts";
 import { makeDemo, type Demo } from "./demo.ts";
 import { why } from "./dom.ts";
@@ -86,6 +86,11 @@ const ui = makeUi({
 		if (demo) demo.hear(id, text, Date.now()); else await reply(id, text);
 		sound.play("send");
 		sim.hear(id);
+		refresh();
+	},
+	stop: async id => {
+		if (demo) throw "Đang xem thử, không có phiên thật để dừng";
+		await stop(id);
 		refresh();
 	},
 	openIn: async id => {

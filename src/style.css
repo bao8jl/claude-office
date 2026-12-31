@@ -260,7 +260,10 @@ svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; s
 .field textarea::placeholder { color: var(--soft); opacity: 1; }
 .field:has(:disabled:not(button)) { background: var(--paper-low); border-color: var(--line); }
 .send { display: flex; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 12px 0 9px; border-radius: 9px; background: var(--clay-deep); color: var(--paper); font-weight: 700; }
-.send svg { width: 17px; height: 17px; }
+.halt { display: flex; align-items: center; gap: 4px; flex: none; height: 34px; padding: 0 11px 0 7px; border: 1.5px solid var(--clay-deep); border-radius: 9px; color: var(--clay-deep); font-weight: 700; }
+.halt:disabled { opacity: 0.5; cursor: default; }
+.halt svg { fill: currentColor; }
+.halt svg, .send svg { width: 17px; height: 17px; }
 .send:disabled { background: var(--paper-low); color: var(--soft); cursor: default; }
 .help { margin: 5px 6px 0; font-size: 13px; line-height: 1.45; color: var(--soft); overflow-wrap: anywhere; }
 .commands { position: absolute; left: 14px; right: 14px; bottom: calc(100% - 6px); padding: 6px; border-radius: 13px; z-index: 1; }

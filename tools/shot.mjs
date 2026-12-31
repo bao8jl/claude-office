@@ -10,5 +10,5 @@ try {
 	await p.waitForTimeout(+wait);
 	if (js) console.log(JSON.stringify(await p.evaluate(js)));
 	if (js) await p.waitForTimeout(400);
-	await p.screenshot({ path: out });
+	await p.screenshot({ path: out, omitBackground: true });
 } finally { await b.close(); }

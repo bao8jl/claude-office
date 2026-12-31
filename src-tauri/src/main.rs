@@ -227,6 +227,12 @@ async fn reply(app: AppHandle, id: String, text: String) -> Result<(), String> {
         Ok(())
     }).await
 }
+/// Dừng việc phiên đang làm, y như sếp bấm nút Dừng bên đó. Chỉ chạy khi sếp bấm.
+#[tauri::command]
+async fn stop(app: AppHandle, id: String) -> Result<(), String> {
+    not_waiting(&app, &id)?;
+    with_session(app, id, send::stop).await
+}
 fn not_waiting(app: &AppHandle, id: &str) -> Result<(), String> {
     let waits = app.state::<Shared>().last.lock().unwrap().workers.iter().find(|w| w.id == id && w.action == "wait").map(|w| w.app);
     waits.map_or(Ok(()), |at| Err(send::WAITING.replace("RSCode", send::place(at))))
@@ -354,10 +360,13 @@ async fn attach(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let name = media::unescape(request.headers().get("name").and_then(|n| n.to_str().ok()).unwrap_or(""));
     media::attach(&mine("gui"), &name, bytes)
 }
+/// Hình cho khay và thanh tác vụ: tauri mặc định lấy cỡ 256 rồi để Windows bóp xuống nên mờ.
+const FACE: tauri::image::Image = tauri::include_image!("icons/nho.png");
 /// Trang chính chỉ được ở trong app; liên kết trong lời Claude thì mở bằng trình duyệt của sếp.
 fn main_window(app: &AppHandle) -> tauri::Result<()> {
     let config = &app.config().app.windows[0];
     tauri::WebviewWindowBuilder::from_config(app, config)?
+        .icon(FACE)?
         .on_navigation(|url| url.host_str() == Some("tauri.localhost") || cfg!(dev) && url.host_str() == Some("localhost"))
         .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
         .on_new_window(|url, _| {
@@ -448,12 +457,12 @@ fn main() {
                 responder.respond(media::serve(request.uri().path(), range, |id| app.state::<Shared>().logs.lock().unwrap().get(id).cloned()));
             });
         })
-        .invoke_handler(tauri::generate_handler![office, load, save, mini, fullscreen, reply, open_in, open_file, open_folder, project, chat, attach, models, set_model, efforts, set_effort])
+        .invoke_handler(tauri::generate_handler![office, load, save, mini, fullscreen, reply, stop, open_in, open_file, open_folder, project, chat, attach, models, set_model, efforts, set_effort])
         .setup(|app| {
             main_window(app.handle())?;
             lang::set(&load());
             TrayIconBuilder::with_id(TRAY)
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(FACE)
                 .tooltip("Claude Office")
                 .menu(&tray_menu(app.handle())?)
                 .show_menu_on_left_click(false)

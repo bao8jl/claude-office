@@ -125,6 +125,8 @@ export const GRAPHICS: Graphics = { street: true, backdrop: "", shadows: true, e
 export interface UiActions {
 	/** Gửi lời của sếp vào đúng phiên, ở nơi nó đang chạy. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */
 	reply(id: string, text: string): Promise<void>;
+	/** Dừng việc phiên đang làm. Lỗi thì ném ra câu tiếng Việt. */
+	stop(id: string): Promise<void>;
 	/** Đưa cửa sổ đang chạy phiên này lên trước, mở đúng phiên. */
 	openIn(id: string): Promise<void>;
 	/** Mở một file trong trình soạn mã đang mở. */

@@ -368,6 +368,28 @@ pub fn deliver(t: &Target, text: &str) -> R<()> {
     done
 }
 
+/// Bấm nút Dừng của tiện ích. Nó mang tên "Stop" chỉ khi phiên đang chạy; đòi thêm lớp của nút gửi để không trúng nút dừng của thứ khác trong khung chat.
+pub fn stop(t: &Target) -> R<()> {
+    if !matches!(t.app, "rscode" | "vscode") {
+        return Err("Em chưa dừng được phiên ở nơi này. Sếp dừng ngay bên đó giúp em".into());
+    }
+    let ui = Ui::new(t)?;
+    let front = unsafe { GetForegroundWindow() };
+    let (_shown, chat) = open(&ui, t)?;
+    let button = || ui.all(&chat, UIA_NamePropertyId, "Stop").into_iter().rfind(|b| class(b).contains("sendButton"));
+    let done = match until(1500, button) {
+        None => Err("Phiên này không có việc nào đang chạy để dừng".into()),
+        Some(b) if press(&b) && until(8000, || button().is_none().then_some(())).is_some() => Ok(()),
+        Some(_) => Err("Em đã bấm Dừng nhưng phiên chưa dừng. Sếp nhìn bên đó giúp em".into()),
+    };
+    unsafe {
+        if GetForegroundWindow() != front && !front.is_invalid() {
+            let _ = SetForegroundWindow(front);
+        }
+    }
+    done
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct Model {
     /// Nguyên văn dòng trong bảng chọn của RSCode, để bấm đúng dòng đó.
@@ -1001,6 +1023,10 @@ mod tests {
         let t = target();
         let at = Instant::now();
         mark("bắt đầu");
+        if !v("THU_DUNG").is_empty() {
+            println!("{:?} sau {:?}", stop(&t), at.elapsed());
+            return;
+        }
         if !v("THU_MUC").is_empty() {
             for want in v("THU_MUC").split('|') {
                 let at = Instant::now();

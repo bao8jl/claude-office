@@ -25,6 +25,7 @@ const ICON = {
 	globe: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM3.8 12h16.4M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5s1.2-6.1 3.8-8.5Z",
 	tick: "m5 12.5 4.5 4.5L19 7.5",
 	close: "m6 6 12 12M18 6 6 18",
+	stop: "M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7Z",
 	send: "M4.5 12 20 4.5 15 20l-3.5-6.5ZM11.5 13.5 20 4.5",
 	book: "M12 6.5C10 5 7 4.6 4 5v13.5c3-.4 6 0 8 1.5 2-1.5 5-1.9 8-1.5V5c-3-.4-6 0-8 1.5ZM12 6.5V20",
 	folder: "M3.5 6h6l2 2.5h9V19h-17Z",
@@ -344,7 +345,10 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 	const waitText = h("p"), waitTime = h("time"), openBig = opener("open main"), waitBox = h("div", "waitbox", h("p", "", h("strong", "", fixed(() => t`Đang chờ sếp`)), waitTime), waitText, openBig);
 	const box = h("textarea"), tray = makeTray({ on, key: () => draftKey(), drop: panel, box, say: toast, changed: showTalk });
 	const send = h("button", "send", icon(ICON.send), fixed(() => t`Gửi`)), help = h("p", "help"), commands = h("ul", "commands paper"), phrases = h("div", "phrases");
-	const form = h("form", "compose", commands, phrases, h("div", "field", tray.el, box, tray.pick, h("span", "gap"), send), help), foot = h("div", "base", waitBox, form);
+	// Nút riêng chứ không đổi vai nút Gửi như bên tiện ích: bấm Gửi hai lần liền tay sẽ thành dừng việc.
+	const BUSY = new Set<string>(["think", "read", "write", "command", "web", "delegate", "error"]);
+	const halting = new Set<string>(), halt = button("halt", () => void stopWork(), icon(ICON.stop), fixed(() => t`Dừng`));
+	const form = h("form", "compose", commands, phrases, h("div", "field", tray.el, box, tray.pick, h("span", "gap"), halt, send), help), foot = h("div", "base", waitBox, form);
 	box.rows = 1;
 	box.setAttribute("aria-autocomplete", "list");
 	box.setAttribute("aria-controls", commands.id = "commands");
@@ -409,12 +413,22 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		if (box.value !== words) box.value = words;
 		put(box, { disabled: !can, ariaLabel: t`Nhắn cho ${label}`, placeholder: !can ? t`Không nhắn được từ đây` : worker?.action === "wait" ? t`Trả lời bên ${t(PLACE[worker.app].name)} trước đã` : t`Nhắn cho ${label}…` });
 		put(send, { disabled: !can || !words.trim() && !tray.count });
+		put(halt, { hidden: !can || !worker || group.size > 0 || !BUSY.has(worker.action) || !["rscode", "vscode"].includes(worker.app), disabled: halting.has(worker?.id ?? "") });
 		tray.show(can);
 		text(help, !can ? `${speak(worker?.locked || "Những phiên này chỉ xem được")}.`
 			: trial ? t`Xem thử: nhân viên giả trả lời cho vui, không gửi đi đâu.`
 			: t`Enter gửi, Shift+Enter xuống dòng, / ra lệnh`);
 		showCommands();
 		showPhrases();
+	}
+	async function stopWork() {
+		if (!worker || halting.has(worker.id)) return;
+		const { id } = worker;
+		halting.add(id);
+		showTalk();
+		try { await on.stop(id); toast(t`${who(id)} đã dừng việc đang làm`); } catch (e) { toast(speak(fault(e))); }
+		halting.delete(id);
+		showTalk();
 	}
 	/** Vẽ lại chỗ hiện kết quả gửi. */
 	function again() {
