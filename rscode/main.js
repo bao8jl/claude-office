@@ -15,7 +15,7 @@ function open(args) {
 }
 exports.activate = context => {
 	context.subscriptions.push(vscode.commands.registerCommand("claudeOffice.mo", () => {
-		if (!open([])) vscode.window.showErrorMessage(`Không thấy Claude Office ở ${set("duongDan")}`);
+		if (!open([])) vscode.window.showErrorMessage(`Không thấy Claude Office. Điền đường dẫn file exe vào cài đặt claudeOffice.duongDan.`);
 	}));
 	if (set("tuMo")) open(["--tu-dong"]);
 };

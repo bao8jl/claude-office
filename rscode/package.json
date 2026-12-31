@@ -4,7 +4,7 @@
 	"description": "Mở RSCode thì mở luôn Claude Office, nếu nó chưa mở.",
 	"version": "1.0.0",
 	"publisher": "claude-office",
-	"license": "UNLICENSED",
+	"license": "MIT",
 	"engines": { "vscode": "^1.80.0" },
 	"extensionKind": ["ui"],
 	"activationEvents": ["onStartupFinished"],
@@ -15,7 +15,7 @@
 			"title": "Claude Office",
 			"properties": {
 				"claudeOffice.tuMo": { "type": "boolean", "default": true, "description": "Tự mở Claude Office cùng RSCode" },
-				"claudeOffice.duongDan": { "type": "string", "scope": "machine", "default": "D:\\Luau\\Claude Office.exe", "description": "Chỗ để Claude Office.exe" }
+				"claudeOffice.duongDan": { "type": "string", "scope": "machine", "default": "", "description": "Đường dẫn đầy đủ tới Claude Office.exe, ví dụ C:\\Apps\\Claude-Office.exe" }
 			}
 		}
 	}

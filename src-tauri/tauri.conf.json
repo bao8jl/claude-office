@@ -3,7 +3,7 @@
   "productName": "Claude Office",
   "version": "1.0.0",
   "identifier": "vn.claude-office.app",
-  "build": { "frontendDist": "../dist", "devUrl": "http://localhost:5199", "beforeBuildCommand": "" },
+  "build": { "frontendDist": "../dist", "devUrl": "http://localhost:5199", "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build" },
   "app": {
     "windows": [{
       "label": "main", "create": false, "dragDropEnabled": false, "title": "Claude Office", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560,
