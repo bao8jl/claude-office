@@ -48,7 +48,7 @@ void main() {
 }`,
 	});
 	const points = new THREE.Points(g, m), v = new THREE.Vector2();
-	points.frustumCulled = false; points.renderOrder = 2;
+	points.frustumCulled = false; points.renderOrder = 2; points.userData.effect = true;
 	points.onBeforeRender = r => { size.value = r.getDrawingBufferSize(v).y; };
 	return points;
 }

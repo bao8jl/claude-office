@@ -14,7 +14,7 @@ A cozy low-poly 3D office for Windows where every Claude Code session on your PC
 - Each session sits at a desk and acts out what it is really doing: thinking, reading, writing, running commands, waiting for you. Subagents are interns next to it.
 - Full chat per session: Markdown, tool calls, diffs, pictures, video, audio. Send messages and files, pick the model and effort.
 - Tells you when a session needs you or has finished.
-- English and Vietnamese, day and night, music, mini window, full screen (F11), demo mode.
+- English and Vietnamese, day and night, music, graphics options for slower PCs, mini window, full screen (F11), demo mode.
 
 | Session runs in | See it | Message it | Model and effort |
 | --- | --- | --- | --- |

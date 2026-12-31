@@ -1,5 +1,5 @@
 import "./style.css";
-import type { Message, PartOfDay, Person, Project, UiActions, UiView } from "./contract.ts";
+import { GRAPHICS, type Graphics, type Message, type PartOfDay, type Person, type Project, type UiActions, type UiView } from "./contract.ts";
 import type { Action, Done, Intern, Worker } from "./types.ts";
 import { Inbox, kindName, tokenShort, tokenText, type Need, type Sent } from "./inbox.ts";
 import { makeChat, makeGrip, makeModel, makeTray } from "./chat.ts";
@@ -29,6 +29,7 @@ const ICON = {
 	book: "M12 6.5C10 5 7 4.6 4 5v13.5c3-.4 6 0 8 1.5 2-1.5 5-1.9 8-1.5V5c-3-.4-6 0-8 1.5ZM12 6.5V20",
 	folder: "M3.5 6h6l2 2.5h9V19h-17Z",
 	music: "M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM19 15.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z",
+	look: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4ZM9 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z",
 	hush: "M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM3.5 3.5l17 17",
 	big: "M14 4.5h5.5V10M19.5 4.5 13 11M10 19.5H4.5V14M4.5 19.5 11 13",
 };
@@ -103,7 +104,7 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		}, [here, only], t`Hôm nay chưa có việc nào xong.`);
 	}
 
-	// Góc phải: chọn buổi và tiếng, rồi cách nhìn, rồi xem thử. Mỗi nút một phím tắt, ghi luôn trên nút.
+	// Góc phải: chọn buổi, đồ họa, âm thanh, ngôn ngữ, rồi cách nhìn, rồi xem thử. Mỗi nút một phím tắt, ghi luôn trên nút.
 	function knob(name: () => string, key: string, d: string, click = () => {}) {
 		const b = tool(name, d, click);
 		b.dataset.key = key;
@@ -122,8 +123,9 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		});
 		return { menu, show: (now: T | null) => { for (const r of rows) put(r.row, { ariaPressed: String(r.v === now) }); } };
 	}
+	/** Một thanh kéo trong bảng Âm thanh; nút bên trái để tắt và bật lại đúng mức cũ. */
 	function dial(what: () => string, key: string, on: string, off: string, set: (v: number) => void, loud: number) {
-		const slider = h("input", "slider"), b = knob(() => "", key, on, () => turn(now > 0 ? 0 : loud)), level = h("span"), name = h("strong"), tip = h("small");
+		const slider = h("input", "slider"), b = knob(() => "", key, on, () => turn(now > 0 ? 0 : loud)), level = h("span"), name = h("strong");
 		let now = -1;
 		Object.assign(slider, { type: "range", min: "0", max: "1", step: "0.05" });
 		const turn = (v: number) => { show(v); set(v); };
@@ -140,15 +142,43 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		function write() {
 			const s = what();
 			text(name, s[0].toUpperCase() + s.slice(1));
-			text(tip, t`Phím ${key} để bật, tắt`);
 			text(level, now > 0 ? `${Math.round(now * 100)}%` : t`Đang tắt`);
 			slider.ariaLabel = t`Độ to của ${s}`;
 			b.ariaLabel = now > 0 ? t`Tắt ${s}` : t`Bật ${s}`;
 		}
 		live(write);
-		return { el: h("div", "sound", b, h("div", "drop", h("div", "paper", h("p", "", name, level), slider, tip))), show };
+		return { el: h("div", "dial", b, h("p", "", name, level), slider), show };
+	}
+	function sheet(b: HTMLButtonElement, about: () => string, ...kids: Node[]) {
+		const menu = h("div", "menu paper", h("p", "", fixed(about)), ...kids);
+		menu.popover = "auto";
+		b.popoverTargetElement = menu;
+		return menu;
 	}
 	const music = dial(() => t`nhạc nền`, "N", ICON.music, ICON.hush, v => on.music(v), 0.4), volume = dial(() => t`tiếng động`, "T", ICON.sound, ICON.mute, v => on.volume(v), 0.6);
+	const soundKnob = knob(() => t`Âm thanh`, "A", ICON.sound), sounds = sheet(soundKnob, () => t`Âm thanh`, music.el, volume.el);
+	// Đồ họa: bật tắt từng thứ, rồi tới hai thứ có nhiều mức. Bảng để mở cho sếp chỉnh liền mấy thứ.
+	let graphics = GRAPHICS;
+	const looks: (() => void)[] = [];
+	const flip = (k: "street" | "shadows" | "effects" | "motion", label: () => string, about: () => string) => {
+		const row = button("", () => on.graphics({ [k]: !graphics[k] }), h("span", "", fixed(label), h("small", "", fixed(about))), h("i", "switch"));
+		looks.push(() => put(row, { ariaPressed: String(graphics[k]) }));
+		return row;
+	};
+	const levels = <K extends "sharp" | "fps">(k: K, label: () => string, items: [Graphics[K], () => string][]) => {
+		const rows = items.map(([v, s]) => ({ v, b: button("", () => on.graphics({ [k]: v }), fixed(s)) })), group = h("div", "levels", ...rows.map(r => r.b));
+		group.role = "group";
+		live(() => { group.ariaLabel = label(); });
+		looks.push(() => { for (const r of rows) put(r.b, { ariaPressed: String(r.v === graphics[k]) }); });
+		return h("div", "", h("p", "", fixed(label)), group);
+	};
+	const lookKnob = knob(() => t`Đồ họa`, "D", ICON.look), look = sheet(lookKnob, () => t`Đồ họa`,
+		flip("street", () => t`Phố xung quanh`, () => t`Đường phố, cây cối, người và xe`),
+		flip("shadows", () => t`Bóng đổ`, () => t`Bóng của người và đồ đạc`),
+		flip("effects", () => t`Hiệu ứng`, () => t`Khói, hơi nước, giấy màu, cánh hoa`),
+		flip("motion", () => t`Chuyển động phụ`, () => t`Người rảnh đi chơi, khách ghé, bảng trượt`),
+		levels("sharp", () => t`Độ nét`, [[0.65, () => t`Thấp`], [0.8, () => t`Vừa`], [1, () => t`Cao`]]),
+		levels("fps", () => t`Số hình mỗi giây`, [[15, () => "15"], [30, () => "30"], [60, () => "60"]]));
 	const PARTS: { v: PartOfDay; label: () => string; d: string }[] = [
 		{ v: "auto", label: () => t`Theo giờ thật`, d: ICON.clock }, { v: "dawn", label: () => t`Sáng sớm`, d: ICON.dawn }, { v: "day", label: () => t`Ban ngày`, d: ICON.day },
 		{ v: "dusk", label: () => t`Chiều tà`, d: ICON.dusk }, { v: "night", label: () => t`Ban đêm`, d: ICON.night },
@@ -159,7 +189,7 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 	let full = false;
 	const fullName = () => full ? t`Thôi toàn màn hình` : t`Toàn màn hình`, fullKnob = knob(fullName, "F11", ICON.full, () => fullscreen());
 	const fullscreen = () => { on.fullscreen(!full).catch(say); };
-	const tools = h("div", "tools paper", h("div", "", partKnob, music.el, volume.el, langKnob),
+	const tools = h("div", "tools paper", h("div", "", partKnob, lookKnob, soundKnob, langKnob),
 		h("div", "", knob(() => t`Nhìn cả phòng`, "P", ICON.home, () => on.home()), knob(() => t`Cửa sổ nhỏ`, "C", ICON.mini, () => on.mini(true)), fullKnob), h("div", "", demoKnob));
 
 	// Dưới
@@ -460,7 +490,7 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		if (e.key === "F11") { e.preventDefault(); if (!e.repeat) fullscreen(); return; }
 		if (root.classList.contains("is-mini") || root.querySelector(":popover-open, dialog[open]") || e.isComposing) return;
 		const typing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement || e.target instanceof HTMLMediaElement, plain = !e.ctrlKey && !e.altKey && !e.metaKey;
-		const hot = !typing && plain && !e.shiftKey && !e.repeat && [...tools.querySelectorAll<HTMLElement>("[data-key]")].find(b => b.dataset.key === e.key.toUpperCase());
+		const hot = !typing && plain && !e.shiftKey && !e.repeat && [...root.querySelectorAll<HTMLElement>("[data-key]")].find(b => b.dataset.key === e.key.toUpperCase());
 		if (e.key === "Escape" && (opened() || full)) { if (opened() && size.big) size.big = false; else if (opened()) close(); else fullscreen(); }
 		else if (hot) hot.click();
 		else if (e.key === "Tab" && e.ctrlKey) next(e.shiftKey ? -1 : 1);
@@ -477,7 +507,7 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 	strip.setAttribute("data-tauri-drag-region", "");
 	const miniCount = h("span"), miniNeed = h("strong", "waiting"), pill = h("p", "pill paper", miniNeed, miniCount);
 
-	root.append(h("div", "stage", h("div", "left", head, fake), tools, h("div", "bottom", note, bar)), tip, parts.menu, langs.menu, trials.menu, model.menu, book, panel, strip, pill);
+	root.append(h("div", "stage", h("div", "left", head, fake), tools, h("div", "bottom", note, bar)), tip, parts.menu, look, sounds, langs.menu, trials.menu, model.menu, book, panel, strip, pill);
 
 	setInterval(() => {
 		if (document.hidden || !visible) return;
@@ -670,6 +700,11 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		if (partKnob.dataset.now !== part.v + lang) { partKnob.dataset.now = part.v + lang; partKnob.replaceChildren(icon(part.d)); partKnob.ariaLabel = part.v === "auto" ? t`Chọn buổi, đang theo giờ thật` : t`Chọn buổi, đang là ${part.label().toLowerCase()}`; }
 		if (full !== o.fullscreen) { full = o.fullscreen; fullKnob.ariaLabel = fullName(); fullKnob.replaceChildren(icon(full ? ICON.unfull : ICON.full)); }
 		volume.show(o.volume); music.show(o.music);
+		const loud = String(o.volume > 0 || o.music > 0);
+		if (soundKnob.dataset.now !== loud) { soundKnob.dataset.now = loud; soundKnob.replaceChildren(icon(loud === "true" ? ICON.sound : ICON.mute)); }
+		graphics = o.graphics;
+		for (const f of looks) f();
+		root.classList.toggle("is-quiet", !graphics.motion);
 		for (const id of group) if (!all.some(w => w.id === id)) group.delete(id);
 		if (o.selected || o.mini) group.clear();
 		if (selected !== o.selected) { selected = o.selected; tab = "chat"; }

@@ -30,7 +30,7 @@ export interface RoomView {
 	/** Mỗi khung hình: đồng hồ, cửa ra vào, màn hình, ánh sáng theo giờ. `lively` 0 là không có ai (đèn tối nhẹ), 1 là có người. `now` cho đồng hồ và lịch; `hour` là giờ của ánh sáng, bỏ trống thì theo `now`. */
 	update(sim: Sim, now: Date, lively: number, t: number, dt: number, hour?: number): void;
 	/** Màu nền ngoài phòng theo giờ, độ tối của trời và độ bật đèn (0..1). */
-	background: THREE.Color; readonly mood: { night: number; lamp: number };
+	background: THREE.Color; readonly mood: { night: number; lamp: number; shadows(on: boolean): void };
 }
 /** src/scene/outside.ts: `export function makeOutside(): OutsideView` - phố xá quanh văn phòng. */
 export interface OutsideView {
@@ -45,8 +45,8 @@ export interface OutsideView {
 /** src/scene/guests.ts: `export function makeGuests(sim: Sim): GuestsView` - người và con vật trong nhà mà không phải nhân viên. */
 export interface GuestsView {
 	root: THREE.Object3D;
-	/** `sim` đổi khi bật tắt Xem thử, nên nhận lại mỗi lần. */
-	update(sim: Sim, hour: number, t: number, dt: number): void;
+	/** `sim` đổi khi bật tắt Xem thử, nên nhận lại mỗi lần. `street` là phố có đang hiện không. */
+	update(sim: Sim, hour: number, t: number, dt: number, street?: boolean): void;
 }
 /** Tình hình dự án của một phiên, hỏi khi mở bảng. `git` là null khi không phải kho Git. */
 export interface Project { folder: string; git: { branch: string; files: { path: string; added: number; removed: number; fresh: boolean }[]; ahead: number; lastCommit: string; lastAt: number } | null }
@@ -104,6 +104,21 @@ export interface SoundView {
 }
 /** bell: có người cần sếp; done: xong việc; error: gặp lỗi. Còn lại là tiếng sinh hoạt. */
 export type SoundName = "bell" | "done" | "error" | "send" | "door" | "brew" | "pour" | "can" | "purr" | "meow" | "bark" | "fish" | "chess" | "page" | "click";
+/** Mục Đồ họa: bớt thứ gì thì máy nhẹ thứ ấy. */
+export interface Graphics {
+	/** Phố xá quanh văn phòng. */
+	street: boolean;
+	shadows: boolean;
+	/** Khói, hơi nước, giấy màu, cánh hoa, đom đóm. */
+	effects: boolean;
+	/** Người rảnh đi chơi, khách ghé, và chuyển động của giao diện. */
+	motion: boolean;
+	/** Phần độ nét so với màn hình. */
+	sharp: 0.65 | 0.8 | 1;
+	/** Số hình mỗi giây, nhiều nhất. */
+	fps: 15 | 30 | 60;
+}
+export const GRAPHICS: Graphics = { street: true, shadows: true, effects: true, motion: true, sharp: 1, fps: 30 };
 /** src/ui.ts: `export function makeUi(on: UiActions, quick: { list?: string[]; save(list: string[]): void }): UiView`, `quick` là câu nhắn nhanh sếp tự đặt. */
 export interface UiActions {
 	/** Gửi lời của sếp vào đúng phiên, ở nơi nó đang chạy. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */
@@ -136,10 +151,11 @@ export interface UiActions {
 	demo(people: number | null): void;
 	volume(v: number): void;
 	music(v: number): void;
+	graphics(g: Partial<Graphics>): void;
 	home(): void; // đưa camera về nhìn cả phòng
 }
 export interface UiView {
-	show(office: Office, people: Map<string, Person>, o: { selected: string | null; demo: number | null; mini: boolean; volume: number; music: number; partOfDay: PartOfDay; fullscreen: boolean }): void;
+	show(office: Office, people: Map<string, Person>, o: { selected: string | null; demo: number | null; mini: boolean; volume: number; music: number; partOfDay: PartOfDay; fullscreen: boolean; graphics: Graphics }): void;
 	toast(text: string): void;
 	/** Bề ngang bảng bên phải đang mở (điểm ảnh), để camera nhích sang. */
 	readonly panelWidth: number;

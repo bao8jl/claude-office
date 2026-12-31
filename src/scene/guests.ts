@@ -206,12 +206,14 @@ export function makeGuests(_sim: Sim): GuestsView & { brain: Guests; dog: THREE.
 		root, brain,
 		/** Chỗ đang vẽ con vật, để bấm trúng hình chứ không phải chỗ trong bộ não. */
 		dog: dog.root.position, turtle: turtle.root.position,
-		update(sim, hour, t, dt) {
+		update(sim, hour, t, dt, street = true) {
 			brain.tick(sim, hour, dt);
 			for (const g of brain.guests) {
 				let b = bodies.get(g.job);
 				if (!b && g.on) { b = makeGuest(g); bodies.set(g.job, b); root.add(b.root); }
 				b?.update(g, sim.layout.depth, t, dt);
+				// Tắt phố thì chỉ vẽ khách đã bước vào phòng.
+				if (b) b.root.visible = street || (!g.a.trip && g.a.x > -0.5 && g.a.z < sim.layout.depth && g.a.z > 0);
 			}
 			dog.update(brain.dog, t, dt); toys.update(brain.ball, brain.food, dog.mouth, dt); birds.update(brain.birds, t, dt); turtle.update(brain.turtle, t, dt);
 			robot.update(brain.robot, t, dt); gecko.update(brain.gecko, t, dt); bugs.update(brain.bugs, t);

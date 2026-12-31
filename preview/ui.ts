@@ -4,6 +4,7 @@ import type { Office, Worker } from "../src/types.ts";
 import { makeDemo } from "../src/demo.ts";
 import { setLang } from "../src/i18n.ts";
 import { tame } from "../src/shell.ts";
+import { GRAPHICS } from "../src/contract.ts";
 import { makeUi } from "../src/ui.ts";
 
 tame(true);
@@ -19,6 +20,7 @@ const act = (name: string, then = () => {}) => (...a: unknown[]) => { console.lo
 
 /** Mọi lần giao diện gọi gửi, để bài thử đếm. */
 const sent: [string, string][] = [];
+const graphics = { ...GRAPHICS };
 const ui = makeUi({
 	home: act("nhìn cả phòng"),
 	async reply(id, text) {
@@ -43,12 +45,13 @@ const ui = makeUi({
 	async fullscreen(on) { full = on; act("toàn màn hình")(on); },
 	mini(on) { mini = on; act("cửa sổ nhỏ")(on); },
 	demo(n) { shown = n; demo = makeDemo(n ?? 0); people.clear(); act("xem thử")(n); },
+	graphics(g) { Object.assign(graphics, g); act("đồ họa")(g); },
 	volume(v) { volume = v; act("âm lượng")(v); },
 	music(v) { music = v; act("nhạc")(v); },
 }, { save: list => console.log("câu nhanh", list) });
 let still: Office | null = null;
 function show() {
-	if (still) { ui.show(still, people, { selected, demo: shown, mini, volume, music, partOfDay, fullscreen: full }); return still.workers; }
+	if (still) { ui.show(still, people, { selected, demo: shown, mini, volume, music, partOfDay, fullscreen: full, graphics }); return still.workers; }
 	const workers: Worker[] = demo.tick(Date.now());
 	for (const w of workers) if (!people.has(w.id)) people.set(w.id, { name: NAMES[people.size % NAMES.length], seed: people.size });
 	if (q.has("tts")) workers.forEach((w, n) => {
@@ -59,7 +62,7 @@ function show() {
 	if (select === "long" && workers[0]) Object.assign(workers[0], { reply: LONG, chat: [...workers[0].chat, { at: 1, boss: false, text: LONG }] });
 	const office: Office = { workers, stats: { done: demo.journal.length, workMs: 0, atLeast: false, best: "", bestMs: 0 }, visible: true, journal: [...demo.journal] };
 	if (q.has("dung")) still = office;
-	ui.show(office, people, { selected, demo: shown, mini, volume, music, partOfDay, fullscreen: full });
+	ui.show(office, people, { selected, demo: shown, mini, volume, music, partOfDay, fullscreen: full, graphics });
 	return workers;
 }
 const first = show();

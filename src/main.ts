@@ -131,6 +131,7 @@ const ui = makeUi({
 	},
 	volume: v => { saved.volume = v; sound.setVolume(v); keep(); refresh(); },
 	music: v => { saved.music = v; sound.setMusic(v); keep(); refresh(); },
+	graphics: g => { Object.assign(saved.graphics, g); dress(); keep(); refresh(); },
 	home: () => { follow = false; view.home(); wake(); },
 }, { list: saved.quick, save: list => { saved.quick = list; keep(); } });
 
@@ -140,12 +141,23 @@ function keep() {
 	clearTimeout(keeping);
 	keeping = setTimeout(() => void save(saved).catch(oops), 600);
 }
+/** Cho cảnh theo đúng mục Đồ họa đang chọn. */
+function dress() {
+	const g = saved.graphics;
+	room.mood.shadows(g.shadows);
+	outside.root.visible = g.street;
+	if (!g.street) sim.street.passers = [];
+	scene.traverse(o => { if (o.userData.effect) o.visible = g.effects; });
+	sim.hush(!g.motion);
+	resize();
+}
 function restart() {
 	for (const b of bodies.values()) drop(b);
 	bodies.clear(); people.clear(); puff.clear();
 	helpers = Object.create(demo ? demoNames : saved.people);
 	selected = hovered = null; follow = false;
 	sim = new Sim(); version = -1; statsKey = "";
+	dress();
 	view.home();
 	refresh();
 }
@@ -205,7 +217,7 @@ function refresh() {
 }
 const listen = () => sound.ambience(hourNow(), !hidden() && !real.away);
 /** Phần nhẹ: chỉ vẽ lại giao diện từ những gì đang có. */
-const show = () => ui.show(shown, people, { selected, demo: demoPeople, mini: small, volume: saved.volume, music: saved.music, partOfDay: saved.partOfDay, fullscreen: full });
+const show = () => ui.show(shown, people, { selected, demo: demoPeople, mini: small, volume: saved.volume, music: saved.music, partOfDay: saved.partOfDay, fullscreen: full, graphics: saved.graphics });
 
 const SCREEN: Record<Actor["shown"], ScreenKind> = {
 	think: "dots", read: "page", write: "code", command: "terminal", web: "globe", delegate: "talk", wait: "alert", error: "error",
@@ -238,7 +250,7 @@ function step(dt: number) {
 		const a = sim.actors.get(e.id);
 		// Thực tập sinh xong hay vấp thì chỉ diễn, không réo sếp.
 		if (a?.role === "intern" && (e.kind === "wait" || e.kind === "error" || e.kind === "done")) continue;
-		if (e.kind === "done" && a && !a.trip) fx.confetti(a.x, a.y + 1.9, a.z);
+		if (saved.graphics.effects && e.kind === "done" && a && !a.trip) fx.confetti(a.x, a.y + 1.9, a.z);
 		sound.play(e.kind === "wait" ? "bell" : e.kind);
 	}
 }
@@ -262,7 +274,7 @@ function draw(t: number, dt: number) {
 	let typing = 0;
 	tags.length = 0;
 	busyCells.clear();
-	const goal = hourNow();
+	const goal = hourNow(), { street, effects, shadows } = saved.graphics;
 	let hour = goal;
 	if (turn < 1) {
 		// Đi vòng nào ngắn hơn trên mặt đồng hồ. Khung bị khựng cũng chỉ tính 1/30 giây, để giờ không nhảy quá mức khiến phố phải xếp lại.
@@ -293,17 +305,17 @@ function draw(t: number, dt: number) {
 			busyCells.add(cell);
 			room.screen(cell, a.trip || (a.shown === "idle" && sim.t - a.idleAt > NAP_AFTER) ? "off" : SCREEN[a.shown]);
 			const d = deskPos(cell);
-			if (a.shown === "error" && !a.trip) every(`${a.id}s`, 0.28, () => fx.smoke(d.x - 0.2, 1.7, d.z + 0.6));
+			if (effects && a.shown === "error" && !a.trip) every(`${a.id}s`, 0.28, () => fx.smoke(d.x - 0.2, 1.7, d.z + 0.6));
 		}
-		if (a.pose === "brew" && a.spot?.kind === "coffee") every("coffee", 0.35, () => fx.steam(14.4, 1.35, 1.1));
-		if (a.pose === "drink" && (a.drink === "coffee" || a.drink === "tea")) every(`${a.id}d`, 0.9, () => fx.steam(a.x + Math.sin(a.yaw) * 0.35 * k, a.y + 1.25 * k, a.z + Math.cos(a.yaw) * 0.35 * k));
+		if (effects && a.pose === "brew" && a.spot?.kind === "coffee") every("coffee", 0.35, () => fx.steam(14.4, 1.35, 1.1));
+		if (effects && a.pose === "drink" && (a.drink === "coffee" || a.drink === "tea")) every(`${a.id}d`, 0.9, () => fx.steam(a.x + Math.sin(a.yaw) * 0.35 * k, a.y + 1.25 * k, a.z + Math.cos(a.yaw) * 0.35 * k));
 		const w = said.get(a.id), at = b.view.root.position;
 		if (a.trip) at.y = footing(at.x, at.z);
 		const y = at.y + a.y + (2.35 - 0.6 * Math.min(1, a.y / 0.4)) * k, p = view.project(at.x, y, at.z);
 		const on = !!w && (selected === a.id || hovered === a.id);
 		// Người ngoài phố: khuất khung hình thì khỏi vẽ, nhãn chỉ hiện khi sếp trỏ tới.
-		b.view.root.visible = !a.trip || (p.x > -90 && p.x < innerWidth + 90 && p.y > -90 && p.y < innerHeight + 260);
-		b.label.sprite.visible = !a.trip || on;
+		b.view.root.visible = !a.trip || (street && p.x > -90 && p.x < innerWidth + 90 && p.y > -90 && p.y < innerHeight + 260);
+		b.label.sprite.visible = !a.trip || (street && on);
 		if (!b.label.sprite.visible) continue;
 		b.label.set({ name: people.get(a.id)?.name ?? "", color: w ? projectColor(w.project) : "#999999", bubble: bubble(a), text: on ? w.text + (w.since && Date.now() - w.since > 60_000 ? `\n${tr`đã làm ${hours(Date.now() - w.since)}`}` : "") : "", selected: selected === a.id });
 		b.label.sprite.position.set(at.x, y, at.z);
@@ -331,7 +343,7 @@ function draw(t: number, dt: number) {
 	drifting = spread(tags, dt);
 	for (let c = 0; c < sim.layout.rows * 5; c++) if (!busyCells.has(c)) room.screen(c, "off");
 	cat.update(sim.cat, t, dt);
-	guests.update(sim, goal, t, dt);
+	guests.update(sim, goal, t, dt, street);
 	const { dog, guests: visitors } = guests.brain;
 	moving ||= sim.cat.pose === "walk" || dog.path.length > 0 || visitors.some(g => g.on && !g.a.trip && g.a.mode !== "at");
 	const chosen = selected && sim.actors.get(selected);
@@ -340,13 +352,12 @@ function draw(t: number, dt: number) {
 	view.update(dt);
 	room.update(sim, clock(), sim.staffed ? 1 : 0, t, dt, hour);
 	sky.night = room.mood.night; sky.lamp = room.mood.lamp; sky.background = room.background; sky.hour = hour;
-	outside.meet(sim.street);
-	outside.update(sky, t, dt);
+	if (street) { outside.meet(sim.street); outside.update(sky, t, dt); }
 	fx.update(dt);
 	sound.typing(typing, dt);
 	scene.background = room.background;
 	// Bóng đổ phải vẽ lại cả phòng một lượt: có ai đi lại (cả khách, chó, mèo) mới tính mỗi khung hình, còn lại cách một khung.
-	renderer.shadowMap.needsUpdate = moving || frame++ % 2 === 0;
+	renderer.shadowMap.needsUpdate = shadows && (moving || frame++ % 2 === 0);
 	renderer.render(scene, view.camera);
 	// Thứ chưa hiện lần nào (giấy màu, hơi nước...): biên dịch bộ tô ngay từ đầu, kẻo lần đầu hiện ra là khựng.
 	if (first) renderer.compile(scene, view.camera);
@@ -399,7 +410,7 @@ canvas.addEventListener("wheel", () => wake(), { passive: true });
 canvas.addEventListener("webglcontextrestored", () => location.reload());
 
 function resize() {
-	renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+	renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5) * saved.graphics.sharp);
 	renderer.setSize(innerWidth, innerHeight, false);
 	view.resize(innerWidth, innerHeight);
 	// Đổi cỡ là khung vẽ bị xoá trắng: vẽ lại ngay kẻo loé một nhịp.
@@ -407,9 +418,9 @@ function resize() {
 	if (full !== isFull()) { full = !full; show(); }
 }
 addEventListener("resize", resize);
-resize();
+dress();
 
-// Thấy được trên màn hình thì 30 hình/giây lúc có chuyện, 24 lúc yên; bị che hay ẩn thì ngừng hẳn.
+// Thấy được trên màn hình thì vẽ theo số hình sếp chọn lúc có chuyện, nhiều nhất 24 hình/giây lúc yên; bị che hay ẩn thì ngừng hẳn.
 let last = performance.now(), pace = 0, queued = false;
 const hidden = () => !real.visible || document.hidden;
 /** `now` là lúc màn hình quét, nên khoảng cách giữa các hình luôn là số nguyên lần quét, không lệch theo việc máy đang bận. */
@@ -428,7 +439,8 @@ function loop(now: number) {
 function schedule() {
 	if (queued || hidden()) return;
 	queued = true;
-	pace = 1000 / (view.moving || drifting || turn < 1 || sim.lively === "full" ? 30 : 24);
+	const { fps } = saved.graphics;
+	pace = 1000 / (view.moving || drifting || turn < 1 || sim.lively === "full" ? fps : Math.min(fps, 24));
 	setTimeout(() => requestAnimationFrame(loop), Math.max(0, pace - 12 - (performance.now() - last)));
 }
 /** Có chuyện mới: nhịp vẽ đang chạy thì hình kế đã tới trong 40 phần nghìn giây, chen thêm hình chỉ làm nhịp lệch. */

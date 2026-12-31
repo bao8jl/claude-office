@@ -113,6 +113,6 @@ void main() {
 	gl_FragColor = vec4(1., .98, .95, a * .5 * live);
 }`,
 	}));
-	root.renderOrder = 4;
+	root.renderOrder = 4; root.userData.effect = true;
 	return { root, update(now: number, alive: number) { t.value = now % 6000; live.value = alive; } };
 }

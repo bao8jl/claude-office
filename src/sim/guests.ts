@@ -215,6 +215,7 @@ export class Guests {
 	// ───────── Khách ─────────
 
 	private come(dt: number) {
+		if (this.sim.quiet) return;
 		this.next -= dt;
 		if (this.next > 0) return;
 		this.next = 6;

@@ -168,6 +168,15 @@ test("rảnh thì chơi đủ thứ; khuya ít cà phê hơn sáng", () => {
 	assert.ok(night.part < day.part * 0.5, `cà phê sáng ${day.part.toFixed(2)}, khuya ${night.part.toFixed(2)}`);
 });
 
+test("bớt chuyển động: đang chơi dở cũng về bàn, không ai đi chơi nữa", () => {
+	const sim = new Sim(rng(5)), team = Array.from({ length: 5 }, (_, i) => person(i, "idle", 2));
+	play(sim, team, 60);
+	assert.ok([...sim.actors.values()].some(a => a.spot?.kind !== "desk"));
+	sim.hush(true);
+	play(sim, team, 40);
+	play(sim, team, 120, () => { for (const a of sim.actors.values()) assert.equal(a.spot?.kind, "desk"); });
+});
+
 test("chơi với vật nuôi: một con một người, đủ trò, chơi xong thì nhả và nhớ người; sếp gọi thì mèo tới", () => {
 	const team = Array.from({ length: 6 }, (_, i) => person(i, "idle", 2)), games = new Set<string>();
 	let sim!: Sim;

@@ -113,6 +113,7 @@ export function makeFx(): FxView {
 		s.fragmentShader = s.fragmentShader.replace("void main() {", "varying float vFade;\nvoid main() {").replace("#include <opaque_fragment>", "diffuseColor.a *= vFade * smoothstep(0.0, 0.6, abs(normal.z));\n#include <opaque_fragment>");
 	};
 	const puffs = new Pool(96, new THREE.IcosahedronGeometry(1, 2), smoke, puff);
+	root.userData.effect = true;
 	root.add(papers.mesh, puffs.mesh);
 	return {
 		root,

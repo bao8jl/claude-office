@@ -28,6 +28,7 @@ export interface Mood {
 	/** Nắng qua cửa: hạ một đơn vị cao thì đi ngang bấy nhiêu theo x và z. */
 	ray: THREE.Vector2;
 	fit(depth: number): void;
+	shadows(on: boolean): void;
 	/** `hour` 0..24 là giờ trong cảnh, có khi là buổi sếp chọn chứ không phải giờ thật. */
 	update(hour: number, lively: number): void;
 }
@@ -44,6 +45,7 @@ export function makeMood(): Mood {
 	const cur = KEYS[0].colors.map(() => new THREE.Color());
 	const mood: Mood = {
 		root, background: new THREE.Color(), sun: cur[4], lamp: 0, night: 0, north: 0, west: 0, ray: new THREE.Vector2(),
+		shadows(on) { sun.castShadow = on; },
 		fit(depth) {
 			sun.target.position.set(W / 2, 0, depth / 2);
 			// Khung bóng vừa hình cầu bao cả phòng, nắng xoay kiểu nào cũng đủ.

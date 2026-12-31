@@ -123,6 +123,8 @@ export class Sim {
 	doorway = false;
 	/** Hình tấm võng lúc này; vải và người nằm đọc chung. */
 	sling: Sling = { along: 0, across: 0, leg: 0 };
+	/** Bớt chuyển động: người rảnh ngồi tại bàn, không có khách ghé. */
+	quiet = false;
 	rand: () => number;
 	/** Giờ trong ngày (0..24), chỉ để chọn đồ uống; null là không biết. */
 	private hour: number | null = null;
@@ -226,6 +228,12 @@ export class Sim {
 		return a;
 	}
 
+	/** Đang chơi dở thì thôi, về bàn ngồi. */
+	hush(on: boolean) {
+		if (on && !this.quiet) for (const a of this.actors.values()) a.plan = a.pet = null;
+		this.quiet = on;
+	}
+
 	/** Sếp gọi con vật: mèo tự ra giữa phòng, chó và rùa do phần khách lo. */
 	call(id: string) {
 		const p = this.pets.get(id);
@@ -287,6 +295,7 @@ export class Sim {
 			const nap = this.rand() < 0.4 ? this.freeSpot("nap", a) ?? this.freeSpot("hammock", a) : null;
 			return nap ? { spot: nap.id, pose: nap.kind === "hammock" ? "hammock" : "nap", until: this.stay(400) } : { spot: desk.id, pose: "sleep", until: this.stay(400) };
 		}
+		if (this.quiet) return { spot: desk.id, pose: "rest", until: this.stay(9) };
 		const pick = (kind: SpotKind, pose: Pose, s: number) => () => {
 			const spot = this.freeSpot(kind, a);
 			return spot && { spot: spot.id, pose, until: this.stay(s) };
