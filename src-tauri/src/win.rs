@@ -25,6 +25,13 @@ pub fn alive(pid: u32, started: Option<u64>) -> bool {
     }
 }
 
+/// Mở một địa chỉ bằng trình duyệt mặc định của sếp.
+pub fn browse(url: &str) {
+    let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (open, url) = (w("open"), w(url));
+    unsafe { windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), open.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+}
+
 /// Cửa sổ đang mở và không thu nhỏ. Hỏi thẳng Windows vì trạng thái Tauri nhớ sẵn có lúc bị cũ.
 pub fn on_screen(window: windows_sys::Win32::Foundation::HWND) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
@@ -107,10 +114,11 @@ pub fn go_background() {
 extern "system" {
     fn D3DKMTSetProcessSchedulingPriorityClass(process: *mut core::ffi::c_void, class: i32) -> i32;
 }
-/// Phần vẽ (tiến trình con WebView2) xếp sau game và trình soạn mã cả trên CPU lẫn card màn hình.
-pub fn give_way() {
+/// Phần vẽ (tiến trình con WebView2) xếp sau game và trình soạn mã trên card màn hình. CPU chỉ nhường khi không ai nhìn (`seen` sai):
+/// lúc đang hiện mà xếp sau thì hễ máy bận hết nhân là hình đứng cả giây, trong khi cả app chỉ dùng chừng nửa nhân.
+pub fn give_way(seen: bool) {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
-    use windows_sys::Win32::System::Threading::{SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, PROCESS_SET_INFORMATION};
+    use windows_sys::Win32::System::Threading::{SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_SET_INFORMATION};
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         let mut e: PROCESSENTRY32W = std::mem::zeroed();
@@ -130,7 +138,7 @@ pub fn give_way() {
         for pid in &mine[1..] {
             let h = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, 0, *pid);
             if !h.is_null() {
-                SetPriorityClass(h, BELOW_NORMAL_PRIORITY_CLASS);
+                SetPriorityClass(h, if seen { NORMAL_PRIORITY_CLASS } else { BELOW_NORMAL_PRIORITY_CLASS });
                 D3DKMTSetProcessSchedulingPriorityClass(h, 1);
                 CloseHandle(h);
             }

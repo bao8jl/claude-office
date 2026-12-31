@@ -58,6 +58,15 @@ export class Parts {
 /** Chất liệu chung của mọi thứ tự dựng: màu nằm ở đỉnh. */
 export const PAINT = new THREE.MeshLambertMaterial({ vertexColors: true });
 
+/** Bản chất liệu riêng cho lưới nhiều bản sao: chung với lưới thường thì mỗi lần vẽ xen kẽ Three phải chọn lại chương trình tô. */
+export function many<M extends THREE.Material>(m: M): M {
+	const c = m.clone();
+	c.onBeforeCompile = m.onBeforeCompile;
+	return c;
+}
+/** Đổ bóng cho lưới nhiều bản sao, cùng lý do. */
+export const MANY_SHADOW = new THREE.MeshDepthMaterial();
+
 /** Vẽ chữ hay hình lên một tấm ảnh dùng làm chất liệu. */
 export function picture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
 	const canvas = document.createElement("canvas");

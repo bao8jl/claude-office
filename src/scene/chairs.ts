@@ -4,7 +4,7 @@ import { COLS, deskPos } from "../sim/layout.ts";
 import { CHAIR_SIDE, KID, SMALL, type Sim } from "../sim/sim.ts";
 import { Bag, tone, VN } from "./furniture-kit.ts";
 import { SEATS } from "./furniture-desk.ts";
-import { PAINT } from "./geo.ts";
+import { many, MANY_SHADOW, PAINT } from "./geo.ts";
 import { C } from "./palette.ts";
 import { Spring, Swivel, wrap } from "./spring.ts";
 
@@ -32,10 +32,11 @@ function shapes() {
 
 export interface Chairs { root: THREE.Object3D; rows(n: number): void; update(sim: Sim, dt: number): void }
 export function makeChairs(): Chairs {
-	const [baseShape, topShape] = shapes(), base = new THREE.InstancedMesh(baseShape, PAINT, MAX), top = new THREE.InstancedMesh(topShape, PAINT, MAX);
+	const [baseShape, topShape] = shapes(), base = new THREE.InstancedMesh(baseShape, many(PAINT), MAX), top = new THREE.InstancedMesh(topShape, many(PAINT), MAX);
 	const root = new THREE.Group(), m = new THREE.Matrix4(), size = new THREE.Vector3(), color = new THREE.Color();
 	const list = Array.from({ length: MAX }, () => ({ z: new Spring(), y: new Spring(), yaw: new Swivel(), toZ: TUCKED, toY: 0, toYaw: 0, yawAim: 0, fresh: true }));
 	for (const o of [base, top]) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; o.count = 0; root.add(o); }
+	base.customDepthMaterial = MANY_SHADOW; top.customDepthMaterial = MANY_SHADOW.clone(); // ghế có màu riêng từng bản nên lại khác một bậc
 	const write = (i: number) => {
 		const p = deskPos(i), c = list[i];
 		base.setMatrixAt(i, m.makeTranslation(p.x, 0, p.z + c.z.x));

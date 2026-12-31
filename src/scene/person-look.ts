@@ -40,6 +40,8 @@ const LIGHT = "#fff6ea";
 const FLAT = new Set<Hair>(["short", "ponytail", "bob", "bald", "long", "buzz", "pigtails", "braids", "sidebraid", "wavy", "elder", "mullet", "hime", "lowbun", "layer"]);
 const BEARDY = new Set<Hair>(["short", "bald", "spiky", "quiff", "mohawk", "buzz", "topknot", "locks", "slick", "elder", "mullet", "undercut", "middle"]);
 const LADY = new Set<Hair>(["bun", "ponytail", "bob", "long", "buns", "pigtails", "braids", "sidebraid", "wavy", "pixie", "halfup", "layer", "lowbun", "puffs", "hime", "sidetail"]);
+/** Nhìn từ trước khó biết nam hay nữ: phải có thêm váy, hoa cài hay râu. */
+const VAGUE = new Set<Hair>(["pixie", "lowbun", "layer", "ponytail", "curly", "locks"]);
 
 /** mulberry32: cùng hạt giống luôn ra cùng một dãy. */
 export function dice(seed: number) {
@@ -69,19 +71,21 @@ export function rollLook(seed: number): Look {
 		wide: 0.92 + 0.22 * r() ** 1.6, tall: 0.96 + 0.08 * r(),
 	};
 }
+/** Dáng có hợp giới tính của tên không; tên ai cũng dùng được (`undefined`) thì luôn hợp. */
+export const suits = (l: Look, girl: boolean | undefined) => girl === undefined || LADY.has(l.hair) === girl && (!VAGUE.has(l.hair) || l.bottom === "skirt" || l.flower || l.beard !== "none");
 /** Khoá so sánh hai người có giống nhau không. */
 export const lookKey = (l: Look) => `${l.hair}/${l.outfit}/${l.shirt}`;
 /**
  * Dáng cho người mới tới, khác với những người đang có mặt (`taken` là tập `lookKey` của họ): ưu tiên kiểu tóc chưa ai có,
  * hết thì ít nhất không trùng cả tóc lẫn áo. Nhớ `look.seed` của người đó là lần sau `rollLook(seed)` ra lại y hệt.
  */
-export function pickLook(seed: number, taken: ReadonlySet<string>): Look {
+export function pickLook(seed: number, taken: ReadonlySet<string>, girl?: boolean): Look {
 	const hairs = new Set<string>(), pairs = new Set<string>();
 	for (const k of taken) { const [h, o] = k.split("/"); hairs.add(h); pairs.add(`${h}/${o}`); }
 	let spare: Look | undefined;
 	for (let i = 0; i < 400; i++) {
 		const l = rollLook((seed + Math.imul(i, 0x9e3779b1)) >>> 0);
-		if (pairs.has(`${l.hair}/${l.outfit}`)) continue;
+		if (!suits(l, girl) || pairs.has(`${l.hair}/${l.outfit}`)) continue;
 		if (!hairs.has(l.hair)) return l;
 		if ((spare ??= l) && (hairs.size >= HAIRS.length || i > 200)) return spare;
 	}

@@ -5,15 +5,20 @@ export interface Intern {
 	action: Action; sentence: string;
 	/** Lúc được giao việc, 0 là không biết. */
 	since: number;
+	/** Số token đã tiêu, 0 là chưa biết. */
+	tokens: number;
 }
 /** Một lời trong cuộc trò chuyện; `boss` là sếp nói. */
 export interface Turn { at: number; boss: boolean; text: string }
 export interface Touched { path: string; at: number; times: number }
+export type App = "rscode" | "vscode" | "cli" | "desktop" | "other";
 export interface Worker {
 	id: string; pid: number; title: string; cwd: string; project: string; action: Action; sentence: string;
 	since: number; idleSince: number; steps: Step[]; reply: string; interns: Intern[];
-	/** Phiên này mở trong RSCode nên nhắn vào được từ app. */
-	rscode: boolean;
+	/** Phiên này đang chạy ở đâu. */
+	app: App;
+	/** Vì sao không nhắn vào hay đổi model được từ đây; rỗng là được. */
+	locked: string;
 	/** Khoảng chục lời gần nhất, cũ trước mới sau. */
 	chat: Turn[];
 	/** File vừa viết hay sửa, mới nhất trước. */

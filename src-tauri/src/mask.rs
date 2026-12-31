@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     [
         (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "•••"),
-        (r"(?i)https?://[^\s\x22'<>]*(webhook|hooks\.)[^\s\x22'<>]*", "[webhook đã che]"),
+        (r"(?i)https?://[^\s\x22'<>]*(webhook|hooks\.)[^\s\x22'<>]*", "[webhook •••]"),
         (r"(?i)(://[^/\s:@]+:)[^@\s/]+@", "${1}•••@"),
         (r"_\|WARNING[^\s\x22']*", "•••"),
         (r"\b(sk|pk|rk)[-_][A-Za-z0-9_\-]{12,}", "•••"),
@@ -53,7 +53,7 @@ mod tests {
             "mật khẩu là hunter22",
         ] {
             let m = mask(secret);
-            assert!(m.contains('•') || m.contains("đã che"), "{secret} -> {m}");
+            assert!(m.contains('•'), "{secret} -> {m}");
             for part in ["hunter22", "abc123xyz", "matkhau@", "abcDEF", "a3f5c9d1"] {
                 assert!(!m.contains(part), "{secret} -> {m}");
             }

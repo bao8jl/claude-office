@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Inbox, modelName, tokenText, weave, type Sent } from "../src/inbox.ts";
-import { gather, meet } from "../src/people.ts";
+import { gather, isGirl, meet } from "../src/people.ts";
+import { lookKey, pickLook, suits } from "../src/scene/person-look.ts";
 import type { Worker } from "../src/types.ts";
 
 test("tên giữ nguyên, người đang có mặt không trùng tên", () => {
@@ -12,6 +13,19 @@ test("tên giữ nguyên, người đang có mặt không trùng tên", () => {
 	for (let i = 0; i < 400; i++) meet(known, `cu-${i}`, ids, 10 + i);
 	assert.equal(Object.keys(known).length, 300);
 	assert.equal(meet(known, ids[3], ids, 999).person.name, names[3]);
+});
+
+test("dáng đúng giới tính của tên, đông người vẫn không ai giống ai", () => {
+	assert.deepEqual(["Lan", "Dũng", "Khánh"].map(isGirl), [true, false, undefined]);
+	for (const girl of [true, false]) {
+		const taken = new Set<string>();
+		for (let i = 0; i < 40; i++) {
+			const look = pickLook(Math.imul(i + 1, 2654435761) >>> 0, taken, girl);
+			assert.ok(suits(look, girl) && !taken.has(lookKey(look)), `${look.hair}`);
+			if (!girl) assert.ok(look.bottom !== "skirt" && !look.flower); else assert.equal(look.beard, "none");
+			taken.add(lookKey(look));
+		}
+	}
 });
 
 test("cần sếp: chờ lâu nhất trước, lỗi thoáng qua thì bỏ qua, việc xong hiện tới khi sếp xem", () => {

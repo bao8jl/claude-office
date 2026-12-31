@@ -6,11 +6,11 @@
   "build": { "frontendDist": "../dist", "devUrl": "http://localhost:5199", "beforeBuildCommand": "" },
   "app": {
     "windows": [{
-      "label": "main", "title": "Claude Office", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560,
+      "label": "main", "create": false, "dragDropEnabled": false, "title": "Claude Office", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560,
       "center": true, "visible": false, "backgroundColor": "#1d1a24",
       "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,AutofillServerCommunication,msEdgeShopping --autoplay-policy=no-user-gesture-required --disable-background-networking --disable-extensions --js-flags=--max-old-space-size=128"
     }],
-    "security": { "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost blob: data:; font-src 'self' data:" }
+    "security": { "csp": "default-src 'self'; img-src 'self' data: blob: http://media.localhost; media-src 'self' data: blob: http://media.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost blob: data:; font-src 'self' data:" }
   },
   "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
 }

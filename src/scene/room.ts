@@ -1,11 +1,12 @@
 // Căn phòng: tường, cửa, đồ đạc, khu dự án. Chỉ dựng, không quyết định ai ở đâu.
 import * as THREE from "three";
 import type { RoomView } from "../contract.ts";
+import { lang, t } from "../i18n.ts";
 import { CHESS, COLS, DESK_Z, deskPos, DOOR, ROW_D, rowWindow, W, WINDOWS, YARD, type Pane } from "../sim/layout.ts";
 import type { Sim } from "../sim/sim.ts";
 import { Bag, desk, FAN, fanBlades, fixed, FRIDGE, fridgeDoor, makeOut, planter, Quads, ROUND, rowLibrary, sill, SQUARE, tone, WARM, type Out } from "./furniture.ts";
 import { garden, makeGarden } from "./garden.ts";
-import { HOUSE, LEAF, PAINT, release, trim, WIND } from "./geo.ts";
+import { HOUSE, LEAF, many, MANY_SHADOW, PAINT, release, trim, WIND } from "./geo.ts";
 import { hourOf, makeMood } from "./light.ts";
 import { C, projectColor } from "./palette.ts";
 import { blobTexture, floorTexture, makeArt, makePlates, makeSlate, PAGE, paintDay, paintStats, STATS, tileTexture, weaveTexture, yardTexture } from "./art.ts";
@@ -229,11 +230,13 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 
 	// --- Phần đổi theo số dãy và khu. Mọi hình nặng dựng sẵn từ đầu, `rebuild` chỉ đổi số bản và vị trí nên không giật.
 	/** Ba kiểu dãy bàn lặp lại nhau, mỗi kiểu nhân bản cho mọi dãy cùng kiểu. */
+	const rowsOf = new Map<THREE.Material, THREE.Material>([HOUSE, LEAF, lit, halo].map(m => [m, many(m)]));
 	const MAX = 14, copies = Array.from({ length: KINDS }, (_, kind) => {
 		const o = makeOut(), at = new THREE.Matrix4();
 		for (let c = 0; c < COLS; c++) { const p = deskPos(c); desk(o, kind * COLS + c, p.x, p.z); }
 		return sorts(o).map(([g, m, order, casts]) => {
-			const i = new THREE.InstancedMesh(release(g), m, MAX);
+			const i = new THREE.InstancedMesh(release(g), rowsOf.get(m), MAX);
+			i.customDepthMaterial = MANY_SHADOW;
 			i.castShadow = casts; i.receiveShadow = m === HOUSE; i.renderOrder = order; i.matrixAutoUpdate = false; i.count = 0;
 			for (let k = 0; k < MAX; k++) i.setMatrixAt(k, at.makeTranslation(0, 0, (kind + k * KINDS) * ROW_D));
 			root.add(i);
@@ -329,7 +332,7 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 	}
 
 	let built = 0, key = "", day = -1, live = -1, spin = 0;
-	paintStats2({ done: "0 việc", hours: "0 phút", best: "Chưa có ai" });
+	paintStats2({ done: t`${0} việc`, hours: t`${0} phút`, best: t`Chưa có ai` });
 	function paintStats2(l: { done: string; hours: string; best: string }) { stats.draw(c => paintStats(c, l)); }
 	for (const m of [planks, art.map, tiles.map!, yard.map!, mats.map!, plates.map, stats.map, page.map]) renderer.initTexture(m);
 
@@ -342,6 +345,8 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 			if (n !== built) {
 				buildShell(n, sim);
 				built = n;
+				// Kệ sách của dãy kế dựng mất cả chục phần nghìn giây: làm sẵn lúc rảnh, người mới tới khỏi phải đợi.
+				globalThis.requestIdleCallback?.(() => { libraryOf(n); if (!walls[n]) wallOf(n).visible = false; });
 			}
 			const now = JSON.stringify(sim.seats.zones());
 			if (now !== key) { key = now; buildZones(sim); }
@@ -353,6 +358,7 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 			mood.update(hour, live);
 			lit.color.lerpColors(zero, warm, mood.lamp); silk.color.copy(lit.color);
 			halo.opacity = mood.lamp * 0.62;
+			for (const m of [lit, halo]) { const r = rowsOf.get(m) as THREE.MeshBasicMaterial; r.color.copy(m.color); r.opacity = m.opacity; }
 			northSun.opacity = mood.north * 0.36; westSun.opacity = mood.west * 0.3;
 			northSun.color.copy(mood.sun); westSun.color.copy(mood.sun);
 			northSun.visible = mood.north > 0; westSun.visible = mood.west > 0;
@@ -362,7 +368,7 @@ export async function makeRoom(renderer: THREE.WebGLRenderer): Promise<RoomView>
 			shade.opacity = 0.9 - 0.25 * mood.night;
 			screens.update(t, mood.night);
 			signs.emissiveIntensity = 0.1 + 0.25 * mood.night; slate.emissiveIntensity = 0.3 * mood.lamp;
-			const date = now.getMonth() * 32 + now.getDate();
+			const date = (now.getMonth() * 32 + now.getDate()) * (lang === "en" ? -1 : 1);
 			if (date !== day) { day = date; page.draw(c => paintDay(c, now)); }
 			const sec = now.getSeconds() + now.getMilliseconds() / 1000, min = now.getMinutes() + sec / 60;
 			hands[0].rotation.z = -((now.getHours() % 12) + min / 60) * (Math.PI / 6);

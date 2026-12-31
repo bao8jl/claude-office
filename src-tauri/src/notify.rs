@@ -80,9 +80,9 @@ impl Toasts {
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(id)).ok()?;
         Some(Toasts { notifier, live: HashMap::new() })
     }
-    /// `on(mở trong RSCode?)` chạy khi sếp bấm vào.
-    pub fn show(&mut self, key: &str, title: &str, text: &str, button: bool, on: impl Fn(bool) + Send + 'static) -> windows::core::Result<()> {
-        let act = if button { r#"<actions><action content="Mở trong RSCode" arguments="mo"/></actions>"# } else { "" };
+    /// `open` là chữ trên nút mở đúng nơi đang chạy phiên, rỗng là không có nút; `on(bấm nút đó?)` chạy khi sếp bấm vào.
+    pub fn show(&mut self, key: &str, title: &str, text: &str, open: &str, on: impl Fn(bool) + Send + 'static) -> windows::core::Result<()> {
+        let act = if open.is_empty() { String::new() } else { format!(r#"<actions><action content="{}" arguments="mo"/></actions>"#, plain(open)) };
         let xml = XmlDocument::new()?;
         xml.LoadXml(&HSTRING::from(format!(
             r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{act}<audio silent="true"/></toast>"#,
@@ -121,7 +121,7 @@ mod tests {
         let icon = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("ClaudeOffice/hinh.png");
         let mut t = Toasts::new("vn.claude-office.thu", &icon).unwrap();
         println!("{:?}", t.notifier.Setting());
-        println!("{:?}", t.show("thu", "Mai cần sếp · Thử", "Hỏi sếp: xanh hay đỏ?", true, |b| println!("bấm {b}")));
+        println!("{:?}", t.show("thu", "Mai cần sếp · Thử", "Hỏi sếp: xanh hay đỏ?", "Mở trong RSCode", |b| println!("bấm {b}")));
         std::thread::sleep(std::time::Duration::from_secs(4));
     }
     #[test]

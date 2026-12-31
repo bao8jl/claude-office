@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { dice } from "./furniture.ts";
 import { picture } from "./geo.ts";
 import { POND, YARD } from "../sim/layout.ts";
+import { lang, t } from "../i18n.ts";
 import { C, projectColor } from "./palette.ts";
 
 export type Ctx = CanvasRenderingContext2D;
@@ -202,8 +203,8 @@ export function paintStats(c: Ctx, s: { done: string; hours: string; best: strin
 	c.fillStyle = "#202228"; c.fillRect(0, 0, 1024, 560);
 	c.textBaseline = "middle";
 	spark(c, 84, 82, 40, C.clay);
-	c.fillStyle = "#fff3e2"; c.font = font(80); c.fillText("Hôm nay", 150, 86);
-	([["Việc xong", s.done, C.good], ["Giờ làm", s.hours, "#8fd0ec"], ["Chăm nhất", s.best, C.coral]] as const).forEach(([k, v, col], i) => {
+	c.fillStyle = "#fff3e2"; c.font = font(80); c.fillText(t`Hôm nay`, 150, 86);
+	([[t`Việc xong`, s.done, C.good], [t`Giờ làm`, s.hours, "#8fd0ec"], [t`Chăm nhất`, s.best, C.coral]] as const).forEach(([k, v, col], i) => {
 		const y = 214 + i * 130;
 		round(c, 36, y - 56, 952, 112, 20, "#2f323a");
 		round(c, 36, y - 56, 14, 112, 7, col);
@@ -215,13 +216,13 @@ export function paintStats(c: Ctx, s: { done: string; hours: string; best: strin
 /** Lịch treo tường: tờ của đúng ngày `d`, chủ nhật in đỏ. */
 export const PAGE = { w: 128, h: 170 };
 export function paintDay(c: Ctx, d: Date) {
-	const sun = d.getDay() === 0;
+	const sun = d.getDay() === 0, english = (part: "month" | "weekday") => lang === "en" ? d.toLocaleDateString("en", { [part]: "long" }) : null;
 	c.scale(0.5, 0.5);
 	c.fillStyle = "#fbfaf6"; c.fillRect(0, 0, 256, 340); c.fillStyle = C.clay; c.fillRect(0, 0, 256, 82);
 	c.textAlign = "center"; c.textBaseline = "middle";
-	c.fillStyle = "#fff3e2"; c.font = font(42); c.fillText(`Tháng ${d.getMonth() + 1}`, 128, 32); c.font = font(24, 500); c.fillText(String(d.getFullYear()), 128, 65);
+	c.fillStyle = "#fff3e2"; c.font = font(42); c.fillText(english("month") ?? `Tháng ${d.getMonth() + 1}`, 128, 32); c.font = font(24, 500); c.fillText(String(d.getFullYear()), 128, 65);
 	c.fillStyle = sun ? C.bad : C.ink; c.font = font(158); c.fillText(String(d.getDate()), 128, 188);
-	c.font = font(44); c.fillText(["Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy"][d.getDay()], 128, 302);
+	c.font = font(44); c.fillText(english("weekday") ?? ["Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy"][d.getDay()], 128, 302);
 }
 
 /** Bảng tên các khu: một ảnh cho mọi khu, mỗi khu một ô. */

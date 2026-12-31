@@ -228,11 +228,9 @@ export class World {
 	private constructor(cfg: Scene) { this.cfg = cfg; this.rand = dice(cfg.seed * 7919 + 13); }
 
 	static async make(cfg: Scene, renderer: THREE.WebGLRenderer = { initTexture() {} } as never): Promise<World> {
-		const w = new World(cfg), chance = dice(cfg.seed + 1);
-		// Mọi số ngẫu nhiên của app theo hạt giống, để trình duyệt chạy lại đúng y cảnh đã dò
-		Math.random = chance;
-		const k = (w.kit = await (shared ??= parts(renderer)));
-		Math.random = chance;
+		const w = new World(cfg), k = (w.kit = await (shared ??= parts(renderer)));
+		// Mọi số ngẫu nhiên của app theo hạt giống, để trình duyệt chạy lại đúng y cảnh đã dò. Gieo sau khi dựng phòng: thêm bớt một chất liệu cũng rút số, làm đổi cả cảnh.
+		Math.random = dice(cfg.seed + 1);
 		w.sim = new k.Sim(dice(cfg.seed + 2)); w.guests = k.makeGuests(w.sim); w.cat = k.makeCat();
 		w.scene.add(k.room.root, w.guests.root, w.cat.root);
 		if (cfg.street) { naming = true; w.outside = k.makeOutside(dice(cfg.seed + 3)); naming = false; w.scene.add(w.outside.root); }

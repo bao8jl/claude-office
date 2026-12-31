@@ -1,7 +1,9 @@
 // Hợp đồng giữa các phần. Mỗi phần viết đúng những gì khai ở đây; main.ts nối lại.
 import type * as THREE from "three";
+import type { Lang } from "./i18n.ts";
 import type { Office, Worker } from "./types.ts";
 import type { Actor, Cat, Sim } from "./sim/sim.ts";
+import type { Street } from "./sim/street.ts";
 
 export interface Person { name: string; seed: number }
 
@@ -25,8 +27,8 @@ export interface RoomView {
 	screen(cell: number, kind: ScreenKind): void;
 	/** Bảng thống kê trên tường. */
 	stats(lines: { done: string; hours: string; best: string }): void;
-	/** Mỗi khung hình: đồng hồ, cửa ra vào, màn hình, ánh sáng theo giờ. `lively` 0 là không có ai (đèn tối nhẹ), 1 là có người. */
-	update(sim: Sim, now: Date, lively: number, t: number, dt: number): void;
+	/** Mỗi khung hình: đồng hồ, cửa ra vào, màn hình, ánh sáng theo giờ. `lively` 0 là không có ai (đèn tối nhẹ), 1 là có người. `now` cho đồng hồ và lịch; `hour` là giờ của ánh sáng, bỏ trống thì theo `now`. */
+	update(sim: Sim, now: Date, lively: number, t: number, dt: number, hour?: number): void;
 	/** Màu nền ngoài phòng theo giờ, độ tối của trời và độ bật đèn (0..1). */
 	background: THREE.Color; readonly mood: { night: number; lamp: number };
 }
@@ -35,7 +37,9 @@ export interface OutsideView {
 	root: THREE.Object3D;
 	/** Phòng dài ra hay ngắn lại theo số dãy bàn: phố dời theo. */
 	fit(depth: number): void;
-	/** `night`, `lamp` 0..1 lấy từ RoomView.mood; `hour` là giờ thật 0..24 (có phần lẻ). */
+	/** Cho người dưng ngoài phố và người của văn phòng thấy nhau để né. */
+	meet(street: Street): void;
+	/** `night`, `lamp` 0..1 lấy từ RoomView.mood; `hour` là giờ trong cảnh 0..24 (có phần lẻ). */
 	update(o: { night: number; lamp: number; background: THREE.Color; hour: number }, t: number, dt: number): void;
 }
 /** src/scene/guests.ts: `export function makeGuests(sim: Sim): GuestsView` - người và con vật trong nhà mà không phải nhân viên. */
@@ -57,12 +61,16 @@ export type Part =
 	| { kind: "media"; type: "image" | "video" | "audio"; src: string; name: string; path?: string }
 	/** Dòng nhỏ giữa cuộc trò chuyện: đã gom gọn, đổi model, sếp ngắt... */
 	| { kind: "note"; text: string };
+/** `key` trùng tin đã nạp là phần viết tiếp của tin đó: nối `parts` vào cuối. */
 export interface Message { key: string; at: number; boss: boolean; parts: Part[] }
-/** Kết quả tới sau của một việc nằm ở trang đã nạp trước đó. */
+/** Kết quả tới sau của một việc nằm ở trang khác: đã nạp trước đó, hoặc cũ hơn mà chưa nạp (giữ lại, nạp tới thì ráp). */
 export interface Late { id: string; output: string; cut: boolean; state: "ok" | "bad"; media: Extract<Part, { kind: "media" }>[] }
 /** Một trang trò chuyện, cũ trước mới sau. `start`, `end` là mốc để hỏi trang cũ hơn (`before: start`) hay phần mới thêm (`after: end`); `more` là phía trên còn nữa. `reset` là nhật ký đã đổi hẳn, bỏ hết mà nạp lại. */
 export interface ChatPage { messages: Message[]; late: Late[]; start: number; end: number; more: boolean; reset: boolean }
+/** `id` là nguyên văn dòng trong bảng chọn ở nơi đang chạy phiên, chỉ để gửi lại cho set_model; hiện `name` và `about`. */
 export interface Model { id: string; name: string; about: string; current: boolean }
+/** Một mức suy nghĩ (Effort), `name` là chữ của nơi đang chạy phiên. */
+export interface Effort { name: string; current: boolean }
 /** Buổi trong cảnh: tự theo đồng hồ, hay sếp chọn cố định. */
 export type PartOfDay = "auto" | "dawn" | "day" | "dusk" | "night";
 /** src/scene/fx.ts: `export function makeFx(): FxView` */
@@ -98,11 +106,11 @@ export interface SoundView {
 export type SoundName = "bell" | "done" | "error" | "send" | "door" | "brew" | "pour" | "can" | "purr" | "meow" | "bark" | "fish" | "chess" | "page" | "click";
 /** src/ui.ts: `export function makeUi(on: UiActions, quick: { list?: string[]; save(list: string[]): void }): UiView`, `quick` là câu nhắn nhanh sếp tự đặt. */
 export interface UiActions {
-	/** Gửi lời của sếp vào đúng phiên trong RSCode. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */
+	/** Gửi lời của sếp vào đúng phiên, ở nơi nó đang chạy. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */
 	reply(id: string, text: string): Promise<void>;
-	/** Đưa RSCode lên trước, mở đúng phiên này. */
+	/** Đưa cửa sổ đang chạy phiên này lên trước, mở đúng phiên. */
 	openIn(id: string): Promise<void>;
-	/** Mở một file trong RSCode. */
+	/** Mở một file trong trình soạn mã đang mở. */
 	openFile(path: string): Promise<void>;
 	/** Mở thư mục dự án của phiên này. */
 	openFolder(id: string): Promise<void>;
@@ -114,10 +122,15 @@ export interface UiActions {
 	chat(id: string, o: { before?: number; after?: number }): Promise<ChatPage>;
 	/** Cất file sếp dán hay kéo vào, trả về đường dẫn trên máy để kèm vào tin. */
 	attach(name: string, bytes: Uint8Array): Promise<string>;
-	/** Model chọn được cho phiên này, lấy đúng từ RSCode. */
+	/** Model chọn được cho phiên này, lấy đúng từ nơi đang chạy nó. */
 	models(id: string): Promise<Model[]>;
 	setModel(id: string, model: string): Promise<void>;
+	/** Các mức suy nghĩ của model phiên đang dùng; rỗng là không có mức, không mức nào `current` là chưa rõ. */
+	efforts(id: string): Promise<Effort[]>;
+	/** Trả về các mức đọc lại sau khi đổi. */
+	setEffort(id: string, name: string): Promise<Effort[]>;
 	partOfDay(p: PartOfDay): void;
+	lang(l: Lang): void;
 	fullscreen(on: boolean): Promise<void>;
 	/** null là thôi xem thử. */
 	demo(people: number | null): void;

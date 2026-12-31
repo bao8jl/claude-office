@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const TAIL: u64 = 1 << 20; // đọc lần đầu: 1 MB cuối
 const TAIL_MAX: u64 = 12 << 20; // nới tối đa khi 1 MB cuối chưa đủ
-const LINE_MAX: usize = 16 << 20; // dòng dài hơn thì bỏ
+pub const LINE_MAX: usize = 16 << 20; // dòng dài hơn thì bỏ
 const INTERN_QUIET_MS: i64 = 20 * 60_000; // agent phụ im lâu hơn mức này coi như đã nghỉ
 
 pub fn now_ms() -> i64 {
@@ -334,6 +334,8 @@ pub struct Intern {
     pub sentence: String,
     /// Lúc được giao việc.
     pub since: i64,
+    /// Số token đã tiêu, đúng cách tiện ích Claude đếm; 0 là chưa biết.
+    pub tokens: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -352,8 +354,10 @@ pub struct Worker {
     pub steps: Vec<Step>,
     pub reply: String,
     pub interns: Vec<Intern>,
-    /// Mở trong RSCode nên nhắn vào được.
-    pub rscode: bool,
+    /// Đang chạy ở đâu: "rscode", "vscode", "cli", "desktop" hay "other".
+    pub app: &'static str,
+    /// Vì sao không nhắn vào hay đổi model được; rỗng là được.
+    pub locked: &'static str,
     pub chat: Vec<Turn>,
     pub files: Vec<Touched>,
     pub tokens: u64,
@@ -361,6 +365,12 @@ pub struct Worker {
     /// Tên phiên nguyên văn để tìm đúng tab, không đưa ra giao diện.
     #[serde(skip)]
     pub tab: String,
+    /// Mã phiên bên Claude Desktop, có trong địa chỉ trang của nó.
+    #[serde(skip)]
+    pub host: String,
+    /// Phiên bản Claude Code, để nhớ danh sách model.
+    #[serde(skip)]
+    pub version: String,
 }
 
 struct Live {
@@ -377,6 +387,24 @@ pub struct Reader {
     crews: HashMap<String, (i64, Vec<(PathBuf, Intern)>)>,
     /// agent phụ: đường dẫn meta -> (mtime, đã xong, thông tin)
     metas: HashMap<PathBuf, (i64, bool, Intern)>,
+    /// pid -> trình soạn mã đang chứa phiên; dò cây tiến trình tốn sức nên chỉ dò một lần.
+    editors: HashMap<u32, Option<&'static str>>,
+}
+
+/// RSCode và VS Code cùng ghi một chữ trong file phiên, nên phải nhìn tiến trình cha mới biết là bên nào.
+fn place(entry: &str, kind: &str, editor: impl FnOnce() -> Option<&'static str>) -> (&'static str, &'static str) {
+    let app = match entry {
+        "claude-vscode" => editor().unwrap_or("other"),
+        "cli" => "cli",
+        "claude-desktop" => "desktop",
+        _ => "other",
+    };
+    let locked = match app {
+        "other" => "Phiên này chạy ở nơi em chưa nhận ra nên chỉ xem được",
+        _ if !matches!(kind, "" | "interactive") => "Phiên này chạy ngầm, không có ô nhập nên chỉ xem được",
+        _ => "",
+    };
+    (app, locked)
 }
 
 pub fn project_name(cwd: &str) -> String {
@@ -387,6 +415,15 @@ pub fn project_name(cwd: &str) -> String {
 /// Claude Code đổi mọi ký tự không phải chữ và số trong đường dẫn thành gạch ngang.
 pub fn folder_name(cwd: &str) -> String {
     cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
+pub fn log_path(root: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
+    let name = format!("{id}.jsonl");
+    let direct = root.join("projects").join(folder_name(cwd)).join(&name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    fs::read_dir(root.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
 }
 
 impl Reader {
@@ -413,15 +450,6 @@ impl Reader {
         out
     }
 
-    fn log_path(&self, cwd: &str, id: &str) -> Option<PathBuf> {
-        let name = format!("{id}.jsonl");
-        let direct = self.root.join("projects").join(folder_name(cwd)).join(&name);
-        if direct.is_file() {
-            return Some(direct);
-        }
-        fs::read_dir(self.root.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
-    }
-
     fn crew(&mut self, log: &Path, started: i64, now: i64) -> Vec<(PathBuf, Intern)> {
         let mut out = Vec::new();
         for e in fs::read_dir(log.with_extension("").join("subagents")).into_iter().flatten().flatten() {
@@ -439,6 +467,7 @@ impl Reader {
                     action: "unknown",
                     sentence: String::new(),
                     since: meta.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64),
+                    tokens: 0,
                 };
                 self.metas.insert(path.clone(), (changed, v["finished"] == true, intern));
             }
@@ -466,7 +495,7 @@ impl Reader {
             let tail = self.tails.entry(intern.id.clone()).or_insert_with(|| Tail::new(path.clone()));
             tail.poll();
             let (action, sentence) = tail.log.doing(now);
-            out.push(Intern { action, sentence, ..intern.clone() });
+            out.push(Intern { action, sentence, tokens: tail.log.tokens, ..intern.clone() });
         }
         out
     }
@@ -482,7 +511,7 @@ impl Reader {
                 continue;
             }
             if !self.tails.contains_key(&id) {
-                if let Some(p) = self.log_path(&cwd, &id) {
+                if let Some(p) = log_path(&self.root, &cwd, &id) {
                     self.tails.insert(id.clone(), Tail::new(p));
                 }
             }
@@ -508,6 +537,8 @@ impl Reader {
                 _ => ("unknown", "Không rõ đang làm gì".into()),
             };
             let idle = action == "idle";
+            let editors = &mut self.editors;
+            let (app, locked) = place(value["entrypoint"].as_str().unwrap_or(""), value["kind"].as_str().unwrap_or(""), || *editors.entry(pid).or_insert_with(|| crate::send::editor_of(pid).map(|e| e.1)));
             out.push(Worker {
                 pid,
                 title: cut(&mask(value["name"].as_str().unwrap_or("")), 60),
@@ -525,10 +556,14 @@ impl Reader {
                 files: log.map(|l| l.files.clone()).unwrap_or_default(),
                 tokens: log.map_or(0, |l| l.tokens),
                 model: log.map(|l| l.model.clone()).unwrap_or_default(),
-                rscode: value["entrypoint"] == "claude-vscode",
+                app,
+                locked,
+                host: value["hostSessionId"].as_str().unwrap_or("").to_string(),
+                version: value["version"].as_str().unwrap_or("").to_string(),
                 tab: value["name"].as_str().unwrap_or("Claude Code").to_string(),
             });
         }
+        self.editors.retain(|pid, _| out.iter().any(|w| w.pid == *pid));
         self.crews.retain(|id, _| out.iter().any(|w| w.id == *id));
         self.tails.retain(|id, _| out.iter().any(|w| w.id == *id) || self.crews.values().any(|c| c.1.iter().any(|i| i.1.id == *id)));
         out
@@ -596,6 +631,18 @@ mod tests {
         fs::write(d.join("sessions/9.json"), "{}").unwrap();
         assert_eq!(r.scan(&on).len(), 1);
         fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn knows_where_a_session_runs() {
+        let at = |entry, kind, editor| { let (app, locked) = place(entry, kind, || editor); (app, locked.is_empty()) };
+        assert_eq!(at("claude-vscode", "interactive", Some("rscode")), ("rscode", true));
+        assert_eq!(at("claude-vscode", "interactive", Some("vscode")), ("vscode", true));
+        assert_eq!(at("claude-vscode", "interactive", None), ("other", false));
+        assert_eq!(at("cli", "interactive", Some("vscode")), ("cli", true), "CLI trong cửa sổ lệnh của VS Code vẫn là CLI");
+        assert_eq!(at("claude-desktop", "", None), ("desktop", true));
+        assert_eq!(at("cli", "background", None), ("cli", false));
+        assert_eq!(at("sdk-cli", "interactive", None), ("other", false));
     }
 
     #[test]

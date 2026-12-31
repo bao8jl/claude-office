@@ -1,5 +1,6 @@
 // Tiếng thu thật trong src/sounds (nguồn ghi ở NGUON.md): tiếng ngắn giải nén khi cần, nhạc phát thẳng từ tệp để khỏi giữ cả bản trong RAM.
 import type { SoundName, SoundView } from "./contract.ts";
+import { bedFor, dip, makeMixer } from "./mix.ts";
 
 const FILES = import.meta.glob<string>("./sounds/*.ogg", { eager: true, query: "?url", import: "default" });
 /** Mọi bản của một tiếng: `bell.ogg`, hoặc `chess-1.ogg`, `chess-2.ogg`... */
@@ -10,7 +11,6 @@ export const GAPS: Record<SoundName, number> = { bell: 2, done: 1, error: 1.5, s
 /** Chuông báo giữ nguyên cao độ để nghe là nhận ra ngay; tiếng sinh hoạt thì mỗi lần lệch một chút. */
 const STEADY = new Set<string>(["bell", "done", "error"]);
 
-export const bedAt = (hour: number) => hour >= 5 && hour < 9 ? "morning" : hour >= 9 && hour < 18.5 ? "day" : "night";
 /** Tệp tiếng nền chép dư 0,1 giây mỗi đầu, nên vòng lặp nằm trong phần thật và không nghe mối nối. */
 export const PAD = 0.1;
 
@@ -31,8 +31,10 @@ export function makeKeyboard() {
 	};
 }
 
+/** Tiếng cần sếp nghe thấy: nhạc nhún xuống nhường chỗ rồi lên lại. */
+const LOUD = new Set<SoundName>(["bell", "done", "error"]);
 export function makeSound(): SoundView {
-	let c: AudioContext | null = null, mix: GainNode, squeeze: DynamicsCompressorNode, out: GainNode;
+	let c: AudioContext | null = null, mix: GainNode, squeeze: DynamicsCompressorNode, out: GainNode, music: GainNode, duck: GainNode;
 	let volume = 0.5, timer = 0, end = 0;
 	const loaded = new Map<string, Promise<AudioBuffer[]>>(), last = new Map<string, number>(), before = new Map<string, number>(), keyboard = makeKeyboard();
 	let keys: AudioBuffer[] = [];
@@ -41,10 +43,9 @@ export function makeSound(): SoundView {
 	const open = () => {
 		if (c) return c;
 		c = new AudioContext({ latencyHint: "balanced" });
-		squeeze = new DynamicsCompressorNode(c, { threshold: -14, knee: 10, ratio: 6, attack: 0.004, release: 0.2 });
-		out = new GainNode(c, { gain: volume });
+		({ squeeze, out, music, duck } = makeMixer(c, volume));
 		mix = c.createGain();
-		mix.connect(squeeze).connect(out).connect(c.destination);
+		mix.connect(squeeze);
 		return c;
 	};
 	const decode = async (url: string) => open().decodeAudioData(await (await fetch(url)).arrayBuffer());
@@ -57,7 +58,7 @@ export function makeSound(): SoundView {
 	const sleepAfter = (s: number) => {
 		end = Math.max(end, c!.currentTime + s);
 		clearTimeout(timer);
-		if (!bed.name) timer = window.setTimeout(() => c!.suspend(), (end - c!.currentTime + 2) * 1000);
+		if (!bed.name && !tune) timer = window.setTimeout(() => c!.suspend(), (end - c!.currentTime + 2) * 1000);
 	};
 	const start = (list: AudioBuffer[], name: string, wait: number, gain: number, pan: number) => {
 		let i = Math.floor(Math.random() * list.length);
@@ -94,15 +95,23 @@ export function makeSound(): SoundView {
 		mine.source.start(0, PAD);
 	};
 
-	let tune: HTMLAudioElement | null = null, level = 0, want = 0, fader = 0, order: string[] = [];
+	let tune: HTMLAudioElement | null = null, wire: AudioNode, want = 0, closing = 0, order: string[] = [];
 	const next = () => {
 		if (!order.length) order = takes("music").sort(() => Math.random() - 0.5);
 		tune!.src = order.pop()!;
 		tune!.play().catch(() => { /* Trình duyệt chặn tới khi có người bấm: `nudge` gọi lại. */ });
 	};
+	let place = { hour: 12, on: false };
+	/** Đổi tiếng nền cho hợp với buổi, âm lượng và nhạc lúc này. */
+	const settle = () => {
+		const name = bedFor(place.hour, place.on, volume, want);
+		if (name === bed.name) return;
+		endBed(place.on ? 2.5 : 0.4);
+		if (name) startBed(name);
+	};
 	// Trước lần bấm đầu tiên trình duyệt không cho kêu, nên lần bấm đó đánh thức những gì đang chờ.
 	const nudge = () => {
-		if (c?.state === "suspended" && bed.name) c.resume();
+		if (c?.state === "suspended" && (bed.name || tune)) c.resume();
 		if (tune?.paused && want > 0) tune.play().catch(() => {});
 	};
 	addEventListener("pointerdown", nudge);
@@ -114,7 +123,7 @@ export function makeSound(): SoundView {
 			volume = Math.min(1, Math.max(0, v || 0));
 			if (!c) return;
 			out.gain.setTargetAtTime(volume, c.currentTime, 0.015);
-			if (volume > 0) { sleepAfter(0); return; }
+			if (volume > 0) { settle(); sleepAfter(0); return; }
 			// Chờ nhỏ hẳn rồi mới tắt cho khỏi "bụp"; tiếng dở dang bỏ luôn.
 			endBed(0.1);
 			clearTimeout(timer);
@@ -123,31 +132,47 @@ export function makeSound(): SoundView {
 				mix.disconnect();
 				mix = c!.createGain();
 				mix.connect(squeeze);
-				c!.suspend();
+				if (!tune) c!.suspend();
 			}, 200);
 		},
 		setMusic(v) {
 			want = Math.min(1, Math.max(0, v || 0));
-			if (want > 0 && !tune) { tune = new Audio(); tune.volume = level = 0; tune.onended = () => setTimeout(() => tune && next(), 1500); next(); }
-			clearInterval(fader);
-			fader = window.setInterval(() => {
-				level += Math.min(0.03, Math.max(-0.03, want - level));
-				if (tune) tune.volume = level;
-				if (Math.abs(level - want) > 1e-4) return;
-				clearInterval(fader);
-				if (want || !tune) return;
-				tune.pause();
-				tune.removeAttribute("src");
-				tune.load(); // thả tệp nhạc khỏi bộ nhớ
+			clearTimeout(closing);
+			if (want > 0) {
+				open().resume();
+				clearTimeout(timer);
+				if (!tune) {
+					const one = tune = new Audio();
+					one.onended = () => setTimeout(() => tune === one && next(), 1500);
+					wire = c!.createMediaElementSource(one);
+					wire.connect(music);
+					next();
+				}
+			}
+			settle();
+			if (!tune) return;
+			music.gain.cancelScheduledValues(c!.currentTime);
+			music.gain.setTargetAtTime(want, c!.currentTime, 0.25);
+			if (want > 0) return;
+			closing = window.setTimeout(() => {
+				tune!.pause();
+				wire.disconnect();
+				tune!.removeAttribute("src");
+				tune!.load(); // thả tệp nhạc khỏi bộ nhớ
 				tune = null;
-			}, 40);
+				sleepAfter(0);
+			}, 1500);
 		},
 		play(name) {
 			const at = performance.now();
 			if (volume <= 0 || at - (last.get(name) ?? -1e9) < GAPS[name] * 1000) return;
 			last.set(name, at);
 			// Tiếng đã cũ thì bỏ, đừng dồn lại kêu một lượt khi trình duyệt cho phép.
-			Promise.all([load(name), open().resume()]).then(([list]) => { if (volume > 0 && performance.now() - at < 600) start(list, name, 0, 1, 0); }, () => {});
+			Promise.all([load(name), open().resume()]).then(([list]) => { 
+				if (volume <= 0 || performance.now() - at >= 600) return;
+				start(list, name, 0, 1, 0);
+				if (tune && LOUD.has(name)) dip(duck.gain, c!.currentTime, Math.min(2.5, list[0].duration));
+			}, () => {});
 		},
 		typing(people, dt) {
 			if (people <= 0 || volume <= 0) return;
@@ -158,10 +183,8 @@ export function makeSound(): SoundView {
 			});
 		},
 		ambience(hour, on) {
-			const name = on && volume > 0 ? bedAt(hour) : "";
-			if (name === bed.name) return;
-			endBed(on ? 4 : 0.4);
-			if (name) startBed(name);
+			place = { hour, on };
+			settle();
 		},
 	};
 }

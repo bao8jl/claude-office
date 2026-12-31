@@ -2,6 +2,7 @@
 import type { PartOfDay, Person } from "../src/contract.ts";
 import type { Office, Worker } from "../src/types.ts";
 import { makeDemo } from "../src/demo.ts";
+import { setLang } from "../src/i18n.ts";
 import { tame } from "../src/shell.ts";
 import { makeUi } from "../src/ui.ts";
 
@@ -35,6 +36,9 @@ const ui = makeUi({
 	async attach(name) { return `C:\\gui\\${name}`; },
 	async models(id) { await new Promise(r => setTimeout(r, 400)); if (q.has("loi")) throw "RSCode đang có hộp thoại mở"; return demo.models(id); },
 	async setModel(id, model) { await new Promise(r => setTimeout(r, 700)); demo.setModel(id, model); show(); },
+	async efforts(id) { await new Promise(r => setTimeout(r, 300)); if (q.has("loimuc")) throw "RSCode không mở được bảng chọn model. Sếp chọn ngay bên RSCode giúp em"; return demo.efforts(id); },
+	async setEffort(id, name) { await new Promise(r => setTimeout(r, 700)); if (q.has("loi")) throw "RSCode chưa đổi mức suy nghĩ. Sếp thử lại, hoặc chọn ngay bên RSCode"; return demo.setEffort(id, name); },
+	lang(l) { setLang(l); act("ngôn ngữ")(l); },
 	partOfDay(p) { partOfDay = p; act("buổi")(p); },
 	async fullscreen(on) { full = on; act("toàn màn hình")(on); },
 	mini(on) { mini = on; act("cửa sổ nhỏ")(on); },

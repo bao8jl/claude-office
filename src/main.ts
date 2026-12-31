@@ -1,27 +1,34 @@
 import * as THREE from "three";
 import "./style.css";
-import { attach, chat, fullscreen, load, models, setModel, mini as miniWindow, onPick, openFile, openFolder, openIn, project, reply, save, watchOffice, type Saved } from "./bridge.ts";
+import { attach, chat, efforts, fullscreen, isFull, load, models, setEffort, setModel, mini as miniWindow, onPick, openFile, openFolder, openIn, project, reply, save, watchOffice, type Saved } from "./bridge.ts";
 import type { Bubble, PartOfDay, Person, PersonView, ScreenKind, SoundName } from "./contract.ts";
 import { makeDemo, type Demo } from "./demo.ts";
-import { meet } from "./people.ts";
+import { why } from "./dom.ts";
+import { setLang, speak, t as tr } from "./i18n.ts";
+import { tokenText } from "./inbox.ts";
+import { isGirl, meet } from "./people.ts";
 import { makeCat } from "./scene/cat.ts";
 import { makeGuests } from "./scene/guests.ts";
 import { makeFx } from "./scene/fx.ts";
 import { makeLabel, type Label } from "./scene/labels.ts";
+import { hourOf } from "./scene/light.ts";
 import { makeOutside } from "./scene/outside.ts";
 import { hash, projectColor } from "./scene/palette.ts";
 import { makePerson } from "./scene/person.ts";
-import { lookKey, pickLook, rollLook } from "./scene/person-look.ts";
+import { lookKey, pickLook, rollLook, suits } from "./scene/person-look.ts";
 import { makeRoom } from "./scene/room.ts";
 import { spread, type Tag } from "./scene/spread.ts";
 import { View } from "./scene/view.ts";
-import { deskPos } from "./sim/layout.ts";
-import { NAP_AFTER, Sim, type Actor, type Pet } from "./sim/sim.ts";
+import { CAT_BED, deskPos, DOG_BED } from "./sim/layout.ts";
+import { NAP_AFTER, Sim, SMALL, type Actor, type Pet } from "./sim/sim.ts";
+import { footing } from "./sim/street.ts";
+import { tame } from "./shell.ts";
 import { makeSound } from "./sound.ts";
 import type { Office } from "./types.ts";
 import { makeUi } from "./ui.ts";
 
 const params = new URLSearchParams(location.search);
+tame(!!(import.meta.env.DEV || import.meta.env.VITE_THU));
 /** Giờ giả chỉ dùng khi phát triển: ?gio=21.5 */
 const fakeHour = params.has("gio") ? Number(params.get("gio")) : null;
 const clock = () => {
@@ -31,10 +38,8 @@ const clock = () => {
 };
 
 /** Giờ trong cảnh của buổi sếp chọn; "auto" thì theo đồng hồ. */
-const PART: Record<Exclude<PartOfDay, "auto">, number> = { dawn: 6.2, day: 12, dusk: 17.8, night: 21 };
-const hourNow = () => {
-	if (saved.partOfDay !== "auto") return PART[saved.partOfDay];
- const d = clock(); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; };
+const PART: Record<Exclude<PartOfDay, "auto">, number> = { dawn: 6.2, day: 12, dusk: 18, night: 21 };
+const hourNow = () => saved.partOfDay === "auto" ? hourOf(clock()) : PART[saved.partOfDay];
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", stencil: false });
@@ -45,6 +50,7 @@ renderer.toneMapping = THREE.NeutralToneMapping;
 const scene = new THREE.Scene(), view = new View(canvas);
 
 let saved: Saved = await load();
+setLang(saved.lang);
 await Promise.all(["500", "700"].map(w => document.fonts.load(`${w} 24px "Be Vietnam Pro"`, "Việc xong ế ỡ ằ")));
 const room = await makeRoom(renderer), outside = makeOutside(), cat = makeCat(), fx = makeFx(), sound = makeSound();
 scene.add(room.root, outside.root, cat.root, fx.root);
@@ -64,8 +70,10 @@ interface Body { view: PersonView; label: Label; pose: Actor["pose"];
 const PETS: Record<Pet["kind"], { name: string; cry: SoundName | null; tall: number }> = {
 	cat: { name: "Mướp", cry: "meow", tall: 0.8 }, dog: { name: "Lu", cry: "bark", tall: 1 }, turtle: { name: "Chậm", cry: null, tall: 0.5 },
 };
-/** Chỗ đang vẽ con vật: mèo nằm ổ thì hình ở giữa ổ, lệch với chỗ của nó trong bộ não. */
-const petAt = (p: Pet) => p.kind === "cat" ? cat.root.position : p;
+/** Chỗ đang vẽ con vật: nằm ổ thì hình ở giữa ổ, lệch với chỗ của nó trong bộ não. */
+const petAt = (p: Pet) => p.kind === "cat" ? cat.root.position : p.kind === "dog" ? guests.dog : guests.turtle;
+/** Ổ mà con vật đang nằm trong, nếu có. */
+const bedOf = (p: Pet) => { const b = p.kind === "cat" ? CAT_BED : DOG_BED, at = petAt(p); return p.kind !== "turtle" && Math.hypot(at.x - b.x, at.z - b.z) < 0.35 ? b : null; };
 /** Tim bay lên bao lâu sau khi gọi (giây). */
 const HEART = 2.4;
 const petLabels = new Map<string, Label>();
@@ -101,12 +109,18 @@ const ui = makeUi({
 	},
 	models: async id => demo ? demo.models(id) : models(id),
 	setModel: async (id, model) => { if (demo) demo.setModel(id, model); else await setModel(id, model); refresh(); },
-	partOfDay: p => { saved.partOfDay = p; keep(); refresh(); },
-	fullscreen: async on => { await fullscreen(on); full = on; show(); },
+	efforts: async id => demo ? demo.efforts(id) : efforts(id),
+	setEffort: async (id, name) => demo ? demo.setEffort(id, name) : setEffort(id, name),
+	lang: l => { saved.lang = l; setLang(l); void save(saved).catch(oops); refresh(); },
+	partOfDay: p => { saved.partOfDay = p; turnFrom = sky.hour; turn = 0; keep(); refresh(); listen(); },
+	fullscreen: async on => {
+		if (on && small) { small = false; await miniWindow(false); view.home(); refresh(); }
+		await fullscreen(on);
+	},
 	mini: on => {
 		small = on;
 		if (on) selected = null;
-		void miniWindow(on).catch(e => ui.toast(String(e)));
+		void miniWindow(on).catch(oops);
 		view.home();
 		refresh();
 	},
@@ -120,10 +134,11 @@ const ui = makeUi({
 	home: () => { follow = false; view.home(); wake(); },
 }, { list: saved.quick, save: list => { saved.quick = list; keep(); } });
 
+const oops = (e: unknown) => ui.toast(why(e));
 let keeping: ReturnType<typeof setTimeout> | undefined;
 function keep() {
 	clearTimeout(keeping);
-	keeping = setTimeout(() => void save(saved).catch(e => ui.toast(String(e))), 600);
+	keeping = setTimeout(() => void save(saved).catch(oops), 600);
 }
 function restart() {
 	for (const b of bodies.values()) drop(b);
@@ -149,7 +164,7 @@ function select(id: string | null) {
 
 const hours = (ms: number) => {
 	const m = Math.round(ms / 60000);
-	return m < 60 ? `${m} phút` : `${Math.floor(m / 60)} giờ ${m % 60} phút`;
+	return m < 60 ? tr`${m} phút` : tr`${Math.floor(m / 60)} giờ` + tr` ${m % 60} phút`;
 };
 /** Nhận tình hình mới rồi báo cho bộ não và giao diện. Chỉ chạy khi có thay đổi (xem thử thì mỗi giây). */
 function refresh() {
@@ -173,21 +188,22 @@ function refresh() {
 	shown = { ...real, workers, journal, stats: demo ? { ...st, done: 0, workMs: 0, atLeast: false, best: "", bestMs: 0 } : st };
 	said.clear();
 	for (const w of workers) {
-		said.set(w.id, { project: w.project, text: w.sentence });
-		for (const i of w.interns) said.set(i.id, { project: w.project, text: `${i.sentence}\n${people.get(w.id)!.name} giao: ${i.job}`, since: i.since });
+		said.set(w.id, { project: w.project, text: speak(w.sentence) });
+		for (const i of w.interns) said.set(i.id, { project: w.project, text: `${speak(i.sentence)}\n` + tr`${people.get(w.id)!.name} giao: ${i.job}` + (i.tokens ? `\n${tr`đã tiêu ${tokenText(i.tokens)}`}` : ""), since: i.since });
 	}
 	sim.update(workers, now, hourNow());
 	// Thực tập sinh đang xem vừa xong việc thì chuyển sang người giao việc.
 	if (selected && !said.has(selected)) selected = sim.actors.get(selected)?.role === "intern" && here.includes(sim.actors.get(selected)!.parent) ? sim.actors.get(selected)!.parent : null;
-	const best = shown.stats.best ? know(shown.stats.best).name : "Chưa có ai";
-	const more = shown.stats.atLeast ? "Hơn " : "";
-	const lines = demo ? { done: "Xem thử", hours: "Xem thử", best: "Xem thử" } : { done: `${more}${shown.stats.done} việc`, hours: `${more}${hours(shown.stats.workMs)}`, best };
+	const best = shown.stats.best ? know(shown.stats.best).name : tr`Chưa có ai`;
+	const more = (s: string) => shown.stats.atLeast ? tr`Hơn ${s}` : s;
+	const lines = demo ? { done: tr`Xem thử`, hours: tr`Xem thử`, best: tr`Xem thử` } : { done: more(tr`${shown.stats.done} việc`), hours: more(hours(shown.stats.workMs)), best };
 	const key = JSON.stringify(lines);
 	if (key !== statsKey) { statsKey = key; room.stats(lines); }
 	if (fresh && !demo) keep();
 	show();
 	wake();
 }
+const listen = () => sound.ambience(hourNow(), !hidden() && !real.away);
 /** Phần nhẹ: chỉ vẽ lại giao diện từ những gì đang có. */
 const show = () => ui.show(shown, people, { selected, demo: demoPeople, mini: small, volume: saved.volume, music: saved.music, partOfDay: saved.partOfDay, fullscreen: full });
 
@@ -222,17 +238,20 @@ function step(dt: number) {
 		const a = sim.actors.get(e.id);
 		// Thực tập sinh xong hay vấp thì chỉ diễn, không réo sếp.
 		if (a?.role === "intern" && (e.kind === "wait" || e.kind === "error" || e.kind === "done")) continue;
-		if (e.kind === "done" && a) fx.confetti(a.x, a.y + 1.9, a.z);
+		if (e.kind === "done" && a && !a.trip) fx.confetti(a.x, a.y + 1.9, a.z);
 		sound.play(e.kind === "wait" ? "bell" : e.kind);
 	}
 }
 
 const tags: Tag[] = [], busyCells = new Set<number>();
 let drifting = false, frame = 0, plays = 0;
+/** Sếp vừa đổi buổi: giờ trong cảnh lướt từ `turnFrom` tới buổi mới, `turn` 0..1 là đi được bao nhiêu. */
+let turnFrom = 0, turn = 1;
 const sky = { night: 0, lamp: 0, background: room.background, hour: 0 };
 function draw(t: number, dt: number) {
 	// Lần đầu thì dựng hết; về sau mỗi khung hình chỉ dựng một người cho khỏi khựng.
-	let quota = version < 0 ? Infinity : 1, moving = sim.version !== version;
+	const first = version < 0;
+	let quota = first ? Infinity : 1, moving = sim.version !== version;
 	if (moving) {
 		version = sim.version;
 		room.rebuild(sim);
@@ -243,36 +262,50 @@ function draw(t: number, dt: number) {
 	let typing = 0;
 	tags.length = 0;
 	busyCells.clear();
-	const hour = hourNow();
+	const goal = hourNow();
+	let hour = goal;
+	if (turn < 1) {
+		// Đi vòng nào ngắn hơn trên mặt đồng hồ. Khung bị khựng cũng chỉ tính 1/30 giây, để giờ không nhảy quá mức khiến phố phải xếp lại.
+		turn = Math.min(1, turn + Math.min(dt, 1 / 30) / 2);
+		const way = ((goal - turnFrom + 36) % 24) - 12;
+		hour = (turnFrom + way * turn * turn * (3 - 2 * turn) + 24) % 24;
+		moving = true;
+	}
 	for (const a of sim.actors.values()) {
 		let b = bodies.get(a.id);
 		if (!b) {
 			if (quota-- <= 0) continue;
 			const young = a.role === "intern", who = people.get(a.id), taken = new Set([...bodies.values()].map(o => o.look));
-			// Dáng đã chọn từ lần trước thì giữ, trừ khi đang có người y hệt.
-			const seed = who?.seed ?? hash(a.id), own = rollLook(seed), look = seed !== hash(a.id) && !taken.has(lookKey(own)) ? own : pickLook(seed, taken);
+			// Dáng đã chọn từ lần trước thì giữ, trừ khi đang có người y hệt hoặc dáng không hợp tên.
+			const seed = who?.seed ?? hash(a.id), girl = who && isGirl(who.name), own = rollLook(seed), look = seed !== hash(a.id) && !taken.has(lookKey(own)) && suits(own, girl) ? own : pickLook(seed, taken, girl);
 			if (who) who.seed = look.seed; // sổ tên giữ cùng đối tượng này nên lần sau gặp lại vẫn dáng đó
 			b = { view: makePerson(look.seed, young, bodies.get(a.parent)?.view.shirt), label: makeLabel(young), pose: a.pose, look: lookKey(look) };
 			scene.add(b.view.root, b.label.sprite);
 			bodies.set(a.id, b);
 		}
 		b.view.update(a, t, dt);
-		moving ||= a.mode !== "at";
+		moving ||= a.mode !== "at" && !a.trip; // ngoài phố chỉ có bóng giả
 		if (a.pose === "type") typing++;
 		if (a.pose !== b.pose) { b.pose = a.pose; const s = startSound(a); if (s) sound.play(s); }
 		if (a.pose === "chess") every("chess", 9 + (plays % 5) * 2, () => { plays++; sound.play("chess"); });
-		const cell = sim.seats.of(a.id), k = a.role === "intern" ? 0.7 : 1;
+		const cell = sim.seats.of(a.id), k = a.role === "intern" ? SMALL : 1;
 		if (cell !== undefined) {
 			busyCells.add(cell);
-			room.screen(cell, a.shown === "idle" && sim.t - a.idleAt > NAP_AFTER ? "off" : SCREEN[a.shown]);
+			room.screen(cell, a.trip || (a.shown === "idle" && sim.t - a.idleAt > NAP_AFTER) ? "off" : SCREEN[a.shown]);
 			const d = deskPos(cell);
-			if (a.shown === "error") every(`${a.id}s`, 0.28, () => fx.smoke(d.x - 0.2, 1.7, d.z + 0.6));
+			if (a.shown === "error" && !a.trip) every(`${a.id}s`, 0.28, () => fx.smoke(d.x - 0.2, 1.7, d.z + 0.6));
 		}
 		if (a.pose === "brew" && a.spot?.kind === "coffee") every("coffee", 0.35, () => fx.steam(14.4, 1.35, 1.1));
 		if (a.pose === "drink" && (a.drink === "coffee" || a.drink === "tea")) every(`${a.id}d`, 0.9, () => fx.steam(a.x + Math.sin(a.yaw) * 0.35 * k, a.y + 1.25 * k, a.z + Math.cos(a.yaw) * 0.35 * k));
-		const w = said.get(a.id), at = b.view.root.position, y = a.y + (2.35 - 0.6 * Math.min(1, a.y / 0.4)) * k, p = view.project(at.x, y, at.z);
+		const w = said.get(a.id), at = b.view.root.position;
+		if (a.trip) at.y = footing(at.x, at.z);
+		const y = at.y + a.y + (2.35 - 0.6 * Math.min(1, a.y / 0.4)) * k, p = view.project(at.x, y, at.z);
 		const on = !!w && (selected === a.id || hovered === a.id);
-		b.label.set({ name: people.get(a.id)?.name ?? "", color: w ? projectColor(w.project) : "#999999", bubble: bubble(a), text: on ? w.text + (w.since && Date.now() - w.since > 60_000 ? `\nđã làm ${hours(Date.now() - w.since)}` : "") : "", selected: selected === a.id });
+		// Người ngoài phố: khuất khung hình thì khỏi vẽ, nhãn chỉ hiện khi sếp trỏ tới.
+		b.view.root.visible = !a.trip || (p.x > -90 && p.x < innerWidth + 90 && p.y > -90 && p.y < innerHeight + 260);
+		b.label.sprite.visible = !a.trip || on;
+		if (!b.label.sprite.visible) continue;
+		b.label.set({ name: people.get(a.id)?.name ?? "", color: w ? projectColor(w.project) : "#999999", bubble: bubble(a), text: on ? w.text + (w.since && Date.now() - w.since > 60_000 ? `\n${tr`đã làm ${hours(Date.now() - w.since)}`}` : "") : "", selected: selected === a.id });
 		b.label.sprite.position.set(at.x, y, at.z);
 		b.label.at(p.x, p.y, p.scale);
 		b.label.update(t, p.scale);
@@ -298,20 +331,25 @@ function draw(t: number, dt: number) {
 	drifting = spread(tags, dt);
 	for (let c = 0; c < sim.layout.rows * 5; c++) if (!busyCells.has(c)) room.screen(c, "off");
 	cat.update(sim.cat, t, dt);
-	guests.update(sim, hour, t, dt);
+	guests.update(sim, goal, t, dt);
+	const { dog, guests: visitors } = guests.brain;
+	moving ||= sim.cat.pose === "walk" || dog.path.length > 0 || visitors.some(g => g.on && !g.a.trip && g.a.mode !== "at");
 	const chosen = selected && sim.actors.get(selected);
 	if (follow && chosen) view.fly(chosen.x, chosen.z);
 	view.setShift(ui.panelWidth - (innerWidth < 1100 && !small ? 264 : 0)); // cửa sổ hẹp: né cả thẻ góc trái
 	view.update(dt);
-	room.update(sim, clock(), sim.actors.size ? 1 : 0, t, dt);
+	room.update(sim, clock(), sim.staffed ? 1 : 0, t, dt, hour);
 	sky.night = room.mood.night; sky.lamp = room.mood.lamp; sky.background = room.background; sky.hour = hour;
+	outside.meet(sim.street);
 	outside.update(sky, t, dt);
 	fx.update(dt);
 	sound.typing(typing, dt);
 	scene.background = room.background;
-	// Bóng đổ phải vẽ lại cả phòng một lượt: có nhân viên đi lại mới tính mỗi khung hình, còn lại cách một khung.
+	// Bóng đổ phải vẽ lại cả phòng một lượt: có ai đi lại (cả khách, chó, mèo) mới tính mỗi khung hình, còn lại cách một khung.
 	renderer.shadowMap.needsUpdate = moving || frame++ % 2 === 0;
 	renderer.render(scene, view.camera);
+	// Thứ chưa hiện lần nào (giấy màu, hơi nước...): biên dịch bộ tô ngay từ đầu, kẻo lần đầu hiện ra là khựng.
+	if (first) renderer.compile(scene, view.camera);
 }
 
 /** Mã nhân viên, thực tập sinh hay vật nuôi dưới con trỏ. */
@@ -323,14 +361,20 @@ function pick(x: number, y: number): string | null {
 		return Math.hypot(p.x - x, (p.y - y) * 0.7) / Math.max(least, reach / p.scale);
 	};
 	for (const a of sim.actors.values()) {
-		const k = a.role === "intern" ? 0.7 : 1, g = bodies.get(a.id)?.label.tag;
+		// Đã về thì không còn phiên nào để mở.
+		if (!said.has(a.id)) continue;
+		const k = a.role === "intern" ? SMALL : 1, b = bodies.get(a.id), g = b?.label.sprite.visible ? b.label.tag : null, y0 = a.trip && b ? b.view.root.position.y : 0;
 		if (g && Math.abs(g.x - x) < g.w / 2 && y < g.y - g.off && y > g.y - g.off - g.h) return a.id;
-		const d = near(a.x, a.y + 1.1 * k, a.z, 0.85 * k, 24 * k);
+		const d = near(a.x, y0 + a.y + 1.1 * k, a.z, 0.85 * k, 24 * k);
 		if (d < bd) { bd = d; best = a.id; }
 	}
 	// Người được ưu tiên; con vật chỉ thắng khi con trỏ ở rìa người mà nằm hẳn trên con vật.
 	if (bd < 0.6) return best;
-	for (const p of sim.pets.values()) if (near(petAt(p).x, 0.25, petAt(p).z, 0.45, 14) < 1) return p.id;
+	for (const p of sim.pets.values()) {
+		// Nằm ổ thì cả cái ổ đều bấm được.
+		const at = petAt(p), bed = bedOf(p), d = near(bed?.x ?? at.x, bed ? 0.15 : p.kind === "turtle" ? 0.1 : 0.3, bed?.z ?? at.z, bed ? 0.8 : 0.55, 26);
+		if (d < bd) { bd = d; best = p.id; }
+	}
 	return best;
 }
 view.onDrag = () => { follow = false; wake(); };
@@ -358,48 +402,47 @@ function resize() {
 	renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 	renderer.setSize(innerWidth, innerHeight, false);
 	view.resize(innerWidth, innerHeight);
+	// Đổi cỡ là khung vẽ bị xoá trắng: vẽ lại ngay kẻo loé một nhịp.
+	if (version >= 0) { view.update(0); renderer.render(scene, view.camera); }
+	if (full !== isFull()) { full = !full; show(); }
 }
 addEventListener("resize", resize);
 resize();
 
 // Thấy được trên màn hình thì 30 hình/giây lúc có chuyện, 24 lúc yên; bị che hay ẩn thì ngừng hẳn.
-let last = performance.now(), timer = 0, queued = false;
+let last = performance.now(), pace = 0, queued = false;
 const hidden = () => !real.visible || document.hidden;
-function loop() {
+/** `now` là lúc màn hình quét, nên khoảng cách giữa các hình luôn là số nguyên lần quét, không lệch theo việc máy đang bận. */
+function loop(now: number) {
+	if (hidden()) { queued = false; return; }
+	// Hẹn giờ báo sớm: bỏ qua vài lần quét cho tới đúng lần cần vẽ.
+	if (now - last < pace - 4) { requestAnimationFrame(loop); return; }
 	queued = false;
-	if (hidden()) return;
-	const now = performance.now(), gap = (now - last) / 1000;
+	const gap = Math.max(0, now - last) / 1000;
 	last = now;
 	// Vừa mở lại sau khi ẩn: cho bộ não chạy bù một đoạn để mọi người đã ở đúng chỗ.
 	for (let left = Math.min(gap, 25); left > 0; left -= 0.1) step(Math.min(0.1, left));
 	draw(now / 1000, Math.min(gap, 0.1));
 	schedule();
 }
-function frameSoon() { timer = 0; requestAnimationFrame(loop); }
 function schedule() {
 	if (queued || hidden()) return;
 	queued = true;
-	const fps = view.moving || drifting || sim.lively === "full" ? 30 : 24;
-	timer = window.setTimeout(frameSoon, Math.max(0, 1000 / fps - 4 - (performance.now() - last)));
+	pace = 1000 / (view.moving || drifting || turn < 1 || sim.lively === "full" ? 30 : 24);
+	setTimeout(() => requestAnimationFrame(loop), Math.max(0, pace - 12 - (performance.now() - last)));
 }
-/** Có chuyện mới: vẽ ngay khung hình kế, khỏi chờ hết nhịp. */
-function wake() {
-	if (hidden() || (queued && !timer)) return;
-	clearTimeout(timer);
-	queued = true;
-	frameSoon();
-}
+/** Có chuyện mới: nhịp vẽ đang chạy thì hình kế đã tới trong 40 phần nghìn giây, chen thêm hình chỉ làm nhịp lệch. */
+const wake = schedule;
 document.addEventListener("visibilitychange", schedule);
 new ResizeObserver(([e]) => { const h = e.borderBoxSize[0].blockSize; view.setBar(h ? Math.round(h) + 24 : 0); }).observe(document.querySelector(".bar")!);
 
 await watchOffice(o => { real = o; refresh(); });
 await onPick(id => select(id));
 if (params.has("xemthu")) { demoPeople = Number(params.get("xemthu")); demo = makeDemo(demoPeople); restart(); }
-const listen = () => sound.ambience(hourNow(), !hidden() && !real.away);
 listen();
 document.addEventListener("visibilitychange", listen);
 setInterval(listen, 4000);
 // Dữ liệu thật tự báo khi đổi; chỉ nhân viên giả mới cần hỏi đều.
 setInterval(() => { if (demo) refresh(); }, 1000);
 schedule();
-if (import.meta.env.DEV || import.meta.env.VITE_THU) Object.assign(window, { office: { get sim() { return sim; }, view, renderer, select, step, refresh, tags, pick } });
+if (import.meta.env.DEV || import.meta.env.VITE_THU) Object.assign(window, { office: { get sim() { return sim; }, guests, cat, view, renderer, select, step, refresh, tags, pick } });

@@ -68,7 +68,8 @@ const laptop = () => new Body().box(0.36, 0.018, 0.25, "#c9ced6", {}, 0).box(0.3
 const torch = () => new Body().cyl(0.024, 0.024, 0.17, C.dark, { rx: PI / 2 }, 9).cyl(0.045, 0.028, 0.06, C.dark, { z: 0.1, rx: PI / 2 }, 11).cyl(0.038, 0.038, 0.006, "#fff3c4", { z: 0.132, rx: PI / 2 }, 11);
 
 /** Ánh đèn pin giả: chóp sáng nhạt dần và vũng sáng trên sàn, cộng màu nên không cần đèn thật. */
-const GLOW = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+/** forceSinglePass: đèn cộng sáng nên vẽ hai mặt một lượt là đủ; để mặc định thì mỗi khung Three chọn lại bộ tô hai lần. */
+const GLOW = new THREE.MeshBasicMaterial({ forceSinglePass: true, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
 function glow(g: THREE.BufferGeometry, bright: (x: number, y: number, z: number) => number) {
 	const P = g.attributes.position, c = new Float32Array(P.count * 3);
 	for (let i = 0; i < P.count; i++) { const k = bright(P.getX(i), P.getY(i), P.getZ(i)); c[i * 3] = k; c[i * 3 + 1] = k * 0.86; c[i * 3 + 2] = k * 0.58; }
@@ -192,9 +193,14 @@ function makeGuest(g: Guest) {
 	};
 }
 
+/** Đèn pin của bảo vệ tới tối mới dựng: để sẵn một mảnh ẩn cho bộ tô được biên dịch từ lúc mở app. */
+const LAMP = glow(new THREE.CircleGeometry(0.1, 3), () => 0);
+LAMP.visible = false;
+
 export function makeGuests(_sim: Sim): GuestsView & { brain: Guests; dog: THREE.Vector3; turtle: THREE.Vector3 } {
 	const root = new THREE.Group(), brain = new Guests(), dog = makeDog(), birds = makeBirds(brain.birds.length), turtle = makeTurtle(), robot = makeRobot(), gecko = makeGecko(), bugs = makeBugs(), toys = makeToys();
 	root.add(dog.root, birds.root, turtle.root, robot.root, gecko.root, bugs.root, toys.root);
+	root.add(LAMP);
 	const bodies = new Map<Job, ReturnType<typeof makeGuest>>();
 	return {
 		root, brain,

@@ -162,7 +162,7 @@ export function makeLabel(small = false): Label {
 	const plaque = new THREE.Sprite(blank), bubble = new THREE.Sprite(blank);
 	sprite.add(plaque, bubble);
 	plaque.visible = bubble.visible = false;
-	let own: Skin | null = null, key = "", kind: Bubble = "none", since = NaN, full = false;
+	let own: Skin | null = null, was: Parameters<LabelView["set"]>[0] | null = null, kind: Bubble = "none", since = NaN, full = false;
 	const tag: Tag = { x: 0, y: 0, w: 0, h: 0, off: 0, to: 0, low: small }, puffy = small ? 0.72 : 1;
 	const free = () => { own?.material.map!.dispose(); own?.material.dispose(); own = null; };
 	return {
@@ -184,9 +184,8 @@ export function makeLabel(small = false): Label {
 			}
 			full = !!o.text; // đang trỏ hay chọn: đọc được dù nhìn từ xa, và chữ ở ngay trên đầu
 			tag.low = small && !full;
-			const next = JSON.stringify([o.name, o.color, o.text, o.selected]);
-			if (next === key) return;
-			key = next;
+			if (was && o.name === was.name && o.color === was.color && o.text === was.text && o.selected === was.selected) return;
+			was = o;
 			free();
 			plaque.visible = !!(o.name || o.text);
 			plaque.renderOrder = o.selected || o.text ? 105 : small ? 98 : 100;
