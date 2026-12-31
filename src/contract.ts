@@ -108,6 +108,8 @@ export type SoundName = "bell" | "done" | "error" | "send" | "door" | "brew" | "
 export interface Graphics {
 	/** Phố xá quanh văn phòng. */
 	street: boolean;
+	/** Màu nền lúc tắt phố, dạng "#rrggbb"; rỗng là đổi theo giờ. */
+	backdrop: string;
 	shadows: boolean;
 	/** Khói, hơi nước, giấy màu, cánh hoa, đom đóm. */
 	effects: boolean;
@@ -118,7 +120,7 @@ export interface Graphics {
 	/** Số hình mỗi giây, nhiều nhất. */
 	fps: 15 | 30 | 60;
 }
-export const GRAPHICS: Graphics = { street: true, shadows: true, effects: true, motion: true, sharp: 1, fps: 30 };
+export const GRAPHICS: Graphics = { street: true, backdrop: "", shadows: true, effects: true, motion: true, sharp: 1, fps: 30 };
 /** src/ui.ts: `export function makeUi(on: UiActions, quick: { list?: string[]; save(list: string[]): void }): UiView`, `quick` là câu nhắn nhanh sếp tự đặt. */
 export interface UiActions {
 	/** Gửi lời của sếp vào đúng phiên, ở nơi nó đang chạy. Lỗi thì ném ra câu tiếng Việt để hiện nguyên văn. */

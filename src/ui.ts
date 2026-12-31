@@ -172,8 +172,26 @@ export function makeUi(on: UiActions, quick: { list?: string[]; save(list: strin
 		looks.push(() => { for (const r of rows) put(r.b, { ariaPressed: String(r.v === graphics[k]) }); });
 		return h("div", "", h("p", "", fixed(label)), group);
 	};
+	// Màu nền chỉ có nghĩa khi đã tắt phố. Ô đầu theo giờ, ô cuối mở bảng màu của máy.
+	const BACKDROPS: [string, () => string][] = [["", () => t`Theo giờ`], ["#f3e3cf", () => t`Kem`], ["#f4c9c4", () => t`Hồng`], ["#bcd9c0", () => t`Xanh lá`], ["#b5d3e8", () => t`Xanh dương`], ["#cbbfe6", () => t`Tím`], ["#26283a", () => t`Tối`]];
+	const anyHue = h("input", "swatch-own"), hues = h("div", "hues", ...BACKDROPS.map(([v, name]) => {
+		const b = button(v ? "" : "by-hour", () => on.graphics({ backdrop: v }));
+		b.style.backgroundColor = v;
+		live(() => { b.ariaLabel = b.title = name(); });
+		looks.push(() => put(b, { ariaPressed: String(graphics.backdrop === v) }));
+		return b;
+	}), anyHue);
+	anyHue.type = "color";
+	anyHue.addEventListener("input", () => on.graphics({ backdrop: anyHue.value }));
+	live(() => { anyHue.ariaLabel = anyHue.title = t`Tự chọn màu`; });
+	const hueBox = h("div", "", h("p", "", fixed(() => t`Màu nền`)), hues);
+	looks.push(() => {
+		put(hueBox, { hidden: graphics.street });
+		anyHue.classList.toggle("is-on", BACKDROPS.every(([v]) => v !== graphics.backdrop));
+		if (graphics.backdrop) put(anyHue, { value: graphics.backdrop });
+	});
 	const lookKnob = knob(() => t`Đồ họa`, "D", ICON.look), look = sheet(lookKnob, () => t`Đồ họa`,
-		flip("street", () => t`Phố xung quanh`, () => t`Đường phố, cây cối, người và xe`),
+		flip("street", () => t`Phố xung quanh`, () => t`Đường phố, cây cối, người và xe`), hueBox,
 		flip("shadows", () => t`Bóng đổ`, () => t`Bóng của người và đồ đạc`),
 		flip("effects", () => t`Hiệu ứng`, () => t`Khói, hơi nước, giấy màu, cánh hoa`),
 		flip("motion", () => t`Chuyển động phụ`, () => t`Người rảnh đi chơi, khách ghé, bảng trượt`),

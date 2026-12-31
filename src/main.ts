@@ -141,11 +141,13 @@ function keep() {
 	clearTimeout(keeping);
 	keeping = setTimeout(() => void save(saved).catch(oops), 600);
 }
+const backdrop = new THREE.Color();
 /** Cho cảnh theo đúng mục Đồ họa đang chọn. */
 function dress() {
 	const g = saved.graphics;
 	room.mood.shadows(g.shadows);
 	outside.root.visible = g.street;
+	if (g.backdrop) backdrop.set(g.backdrop);
 	if (!g.street) sim.street.passers = [];
 	scene.traverse(o => { if (o.userData.effect) o.visible = g.effects; });
 	sim.hush(!g.motion);
@@ -355,7 +357,7 @@ function draw(t: number, dt: number) {
 	if (street) { outside.meet(sim.street); outside.update(sky, t, dt); }
 	fx.update(dt);
 	sound.typing(typing, dt);
-	scene.background = room.background;
+	scene.background = !street && saved.graphics.backdrop ? backdrop : room.background;
 	// Bóng đổ phải vẽ lại cả phòng một lượt: có ai đi lại (cả khách, chó, mèo) mới tính mỗi khung hình, còn lại cách một khung.
 	renderer.shadowMap.needsUpdate = shadows && (moving || frame++ % 2 === 0);
 	renderer.render(scene, view.camera);
