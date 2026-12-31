@@ -12,7 +12,7 @@ Văn phòng 3D ấm cúng trên Windows, mỗi phiên Claude Code trên máy là
 ## Có gì
 
 - Mỗi phiên ngồi một bàn và diễn đúng việc đang làm: nghĩ, đọc, viết, chạy lệnh, chờ bạn. Agent phụ là thực tập sinh ngồi cạnh.
-- Trò chuyện đầy đủ: chữ định dạng, lệnh, phần sửa file, ảnh, video, âm thanh. Nhắn tin, gửi file, chọn model và mức suy nghĩ.
+- Trò chuyện đầy đủ: chữ định dạng, lệnh, phần sửa file, ảnh, video, âm thanh. Nhắn tin, gửi file, dừng việc đang chạy (RSCode, VS Code), chọn model và mức suy nghĩ.
 - Báo khi có phiên cần bạn hoặc vừa xong việc.
 - Tiếng Việt và tiếng Anh, ngày và đêm, nhạc nền, cửa sổ nhỏ, toàn màn hình (F11), xem thử.
 

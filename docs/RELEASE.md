@@ -1,11 +1,12 @@
-First public release. Every Claude Code session on your PC becomes an employee in a small 3D office.
+New in this version:
 
-- Works with the Claude Code CLI, VS Code, RSCode and the Code tab of Claude Desktop
-- Full chat, files, model and effort from the office
-- English and Vietnamese, day and night, demo mode
+- Stop button: stops the turn a session is working on (sessions in RSCode and VS Code)
+- Graphics menu: turn off the street, shadows, effects or extra motion, set sharpness and frame rate, pick a background colour
+- Sound menu: one place for music and effects, each with its own slider
+- New icon
 
 **To run it:** download `Claude-Office.exe` and open it. Needs Windows 10 or 11 with WebView2. The file is not signed, so SmartScreen may warn you.
 
-**Known limits:** figures still pass through each other now and then. Changing effort in RSCode has not been tested. Weak PCs have not been measured.
+**Known limits:** figures still pass through each other now and then. Stop was tested in RSCode, not yet in VS Code. Changing effort in RSCode has not been tested. Weak PCs have not been measured.
 
 This file was built by GitHub Actions from the source of this tag.

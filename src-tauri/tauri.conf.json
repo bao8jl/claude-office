@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Claude Office",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "vn.claude-office.app",
   "build": { "frontendDist": "../dist", "devUrl": "http://localhost:5199", "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build" },
   "app": {
